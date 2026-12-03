@@ -85,12 +85,18 @@ This project supports the following key types:
 
 * [Edwards-curve Digital Signature Algorithm (EdDSA)](https://en.wikipedia.org/wiki/EdDSA) (Ed25519 only)
     * Go Types: `ed25519.PrivateKey` and `ed25519.PublicKey`
+    * The `alg` is `EdDSA` unless `Ed25519` ([RFC 9864](https://www.rfc-editor.org/rfc/rfc9864)) is given
 * [Elliptic-curve Diffie–Hellman (ECDH)](https://en.wikipedia.org/wiki/Elliptic-curve_Diffie%E2%80%93Hellman) (X25519,
   P-256, P-384, and P-521)
     * Go Types: `*ecdh.PrivateKey` and `*ecdh.PublicKey`
     * P-256, P-384, and P-521 keys are `EC` JWKs, so they unmarshal as `*ecdsa.PrivateKey` and `*ecdsa.PublicKey`
 * [Elliptic Curve Digital Signature Algorithm (ECDSA)](https://en.wikipedia.org/wiki/Elliptic_Curve_Digital_Signature_Algorithm)
     * Go Types: `*ecdsa.PrivateKey` and `*ecdsa.PublicKey`
+* [Module-Lattice-Based Digital Signature Algorithm (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final) (ML-DSA-44,
+  ML-DSA-65, and ML-DSA-87), as `AKP` JWKs ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964))
+    * Go Types: `*mldsa.PrivateKey` and `*mldsa.PublicKey`
+    * Requires Go 1.27 or later; with older Go, or the FIPS 140-3 Go Cryptographic Module v1.0.0, `AKP` JWKs are
+      unsupported keys
 * [Rivest–Shamir–Adleman (RSA)](https://en.wikipedia.org/wiki/RSA_(cryptosystem))
     * Go Types: `*rsa.PrivateKey` and `*rsa.PublicKey`
 * [HMAC](https://en.wikipedia.org/wiki/HMAC), [AES Key Wrap](https://en.wikipedia.org/wiki/Key_Wrap), and other

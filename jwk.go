@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -99,17 +98,14 @@ type JWKOptions struct {
 // NewJWKFromKey uses the given key and options to create a JWK. It is possible to provide a private key with an X.509
 // certificate, which will be validated to contain the correct public key.
 func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
+	alg, err := keyALG(key, options.Metadata.ALG)
+	if err != nil {
+		return JWK{}, err
+	}
+	options.Metadata.ALG = alg
 	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
-	}
-	switch key.(type) {
-	case ed25519.PrivateKey, ed25519.PublicKey:
-		if options.Metadata.ALG == "" {
-			options.Metadata.ALG = AlgEdDSA
-		} else if options.Metadata.ALG != AlgEdDSA {
-			return JWK{}, fmt.Errorf("%w: invalid ALG for Ed25519 key: %q", ErrOptions, options.Metadata.ALG)
-		}
 	}
 	j := JWK{
 		key:     key,
@@ -156,16 +152,14 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to read X.509 public key: %w", err)
 	}
+	alg, err := keyALG(key, options.Metadata.ALG)
+	if err != nil {
+		return JWK{}, fmt.Errorf("%w: ALG in metadata does not match ALG in X.509 certificate: %w", ErrX509Mismatch, err)
+	}
+	options.Metadata.ALG = alg
 	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
-	}
-
-	if cert.PublicKeyAlgorithm == x509.Ed25519 {
-		if options.Metadata.ALG != "" && options.Metadata.ALG != AlgEdDSA {
-			return JWK{}, fmt.Errorf("%w: ALG in metadata does not match ALG in X.509 certificate", errors.Join(ErrOptions, ErrX509Mismatch))
-		}
-		options.Metadata.ALG = AlgEdDSA
 	}
 
 	j := JWK{
@@ -266,7 +260,7 @@ func (j JWK) Validate() error {
 			return err
 		}
 		if cert.PublicKeyAlgorithm == x509.Ed25519 {
-			if j.marshal.ALG != AlgEdDSA {
+			if j.marshal.ALG != AlgEdDSA && j.marshal.ALG != AlgEd25519 {
 				return fmt.Errorf("%w: ALG in marshal does not match ALG in X.509 certificate", errors.Join(ErrJWKValidation, ErrX509Mismatch))
 			}
 		}
@@ -382,6 +376,18 @@ func (j JWK) Validate() error {
 		if err != nil {
 			return fmt.Errorf("%w: K in marshal does not match K in marshalled", errors.Join(ErrJWKValidation, err))
 		}
+	case KtyAKP:
+		if j.marshal.ALG != marshalled.ALG {
+			return fmt.Errorf("%w: ALG in marshal does not match ALG in marshalled", ErrJWKValidation)
+		}
+		err = cmpBase64Octet(j.marshal.PUB, marshalled.PUB, j.options.Validate.StrictPadding)
+		if err != nil {
+			return fmt.Errorf("%w: PUB in marshal does not match PUB in marshalled", errors.Join(ErrJWKValidation, err))
+		}
+		err = cmpBase64Octet(j.marshal.PRIV, marshalled.PRIV, j.options.Validate.StrictPadding)
+		if err != nil {
+			return fmt.Errorf("%w: PRIV in marshal does not match PRIV in marshalled", errors.Join(ErrJWKValidation, err))
+		}
 	default:
 		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
 	}
@@ -449,6 +455,9 @@ func (j JWK) Thumbprint(h crypto.Hash) (string, error) {
 		data["n"] = m.N
 	case KtyOct:
 		data["k"] = m.K
+	case KtyAKP:
+		data["alg"] = string(m.ALG)
+		data["pub"] = m.PUB
 	default:
 		return "", fmt.Errorf("%w: thumbprint for key type %q", ErrUnsupportedKey, m.KTY)
 	}

@@ -44,8 +44,8 @@ const (
 	AlgA128GCM          ALG = "A128GCM"
 	AlgA192GCM          ALG = "A192GCM"
 	AlgA256GCM          ALG = "A256GCM"
-	AlgEdDSA            ALG = "EdDSA"
-	AlgRS1              ALG = "RS1" // Prohibited.
+	AlgEdDSA            ALG = "EdDSA" // Deprecated by RFC 9864 in favor of Ed25519 and Ed448.
+	AlgRS1              ALG = "RS1"   // Prohibited.
 	AlgRSAOAEP384       ALG = "RSA-OAEP-384"
 	AlgRSAOAEP512       ALG = "RSA-OAEP-512"
 	AlgA128CBC          ALG = "A128CBC" // Prohibited.
@@ -56,6 +56,11 @@ const (
 	AlgA256CTR          ALG = "A256CTR" // Prohibited.
 	AlgHS1              ALG = "HS1"     // Prohibited.
 	AlgES256K           ALG = "ES256K"
+	AlgEd25519          ALG = "Ed25519"   // https://www.rfc-editor.org/rfc/rfc9864#section-2.2
+	AlgEd448            ALG = "Ed448"     // https://www.rfc-editor.org/rfc/rfc9864#section-2.2
+	AlgMLDSA44          ALG = "ML-DSA-44" // https://www.rfc-editor.org/rfc/rfc9964#section-5
+	AlgMLDSA65          ALG = "ML-DSA-65" // https://www.rfc-editor.org/rfc/rfc9964#section-5
+	AlgMLDSA87          ALG = "ML-DSA-87" // https://www.rfc-editor.org/rfc/rfc9964#section-5
 
 	CrvP256      CRV = "P-256"
 	CrvP384      CRV = "P-384"
@@ -75,6 +80,7 @@ const (
 	KeyOpsDeriveKey  KEYOPS = "deriveKey"
 	KeyOpsDeriveBits KEYOPS = "deriveBits"
 
+	KtyAKP KTY = "AKP" // https://www.rfc-editor.org/rfc/rfc9964#section-3
 	KtyEC  KTY = "EC"
 	KtyOKP KTY = "OKP"
 	KtyRSA KTY = "RSA"
@@ -96,7 +102,7 @@ func (alg ALG) IANARegistered() bool {
 		AlgECDHESA128KW, AlgECDHESA192KW, AlgECDHESA256KW, AlgA128GCMKW, AlgA192GCMKW, AlgA256GCMKW,
 		AlgPBES2HS256A128KW, AlgPBES2HS384A192KW, AlgPBES2HS512A256KW, AlgA128CBCHS256, AlgA192CBCHS384,
 		AlgA256CBCHS512, AlgA128GCM, AlgA192GCM, AlgA256GCM, AlgEdDSA, AlgRS1, AlgRSAOAEP384, AlgRSAOAEP512, AlgA128CBC,
-		AlgA192CBC, AlgA256CBC, AlgA128CTR, AlgA192CTR, AlgA256CTR, AlgHS1, AlgES256K, "":
+		AlgA192CBC, AlgA256CBC, AlgA128CTR, AlgA192CTR, AlgA256CTR, AlgHS1, AlgES256K, AlgEd25519, AlgEd448, AlgMLDSA44, AlgMLDSA65, AlgMLDSA87, "":
 		return true
 	}
 	return false
@@ -149,7 +155,7 @@ type KTY string
 
 func (kty KTY) IANARegistered() bool {
 	switch kty {
-	case KtyEC, KtyOKP, KtyRSA, KtyOct:
+	case KtyAKP, KtyEC, KtyOKP, KtyRSA, KtyOct:
 		return true
 	}
 	return false
