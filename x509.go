@@ -70,7 +70,9 @@ func x509PublicKey(cert *x509.Certificate) (any, error) {
 	switch pub.(type) {
 	case *ecdh.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey, *rsa.PublicKey:
 	default:
-		return nil, fmt.Errorf("%w: %T", ErrUnsupportedKey, pub)
+		if _, ok := mldsaALG(pub); !ok {
+			return nil, fmt.Errorf("%w: %T", ErrUnsupportedKey, pub)
+		}
 	}
 	return pub, nil
 }
@@ -153,7 +155,9 @@ func loadPKCS8Private(pemBlock *pem.Block) (priv any, err error) {
 	switch priv.(type) {
 	case *ecdh.PrivateKey, *ecdsa.PrivateKey, ed25519.PrivateKey, *rsa.PrivateKey:
 	default:
-		return nil, fmt.Errorf("%w: %T", ErrUnsupportedKey, priv)
+		if _, ok := mldsaALG(priv); !ok {
+			return nil, fmt.Errorf("%w: %T", ErrUnsupportedKey, priv)
+		}
 	}
 	return priv, nil
 }
@@ -165,7 +169,9 @@ func loadPKIXPublic(pemBlock *pem.Block) (pub any, err error) {
 	switch pub.(type) {
 	case *ecdh.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey, *rsa.PublicKey:
 	default:
-		return nil, fmt.Errorf("%w: %T", ErrUnsupportedKey, pub)
+		if _, ok := mldsaALG(pub); !ok {
+			return nil, fmt.Errorf("%w: %T", ErrUnsupportedKey, pub)
+		}
 	}
 	return pub, nil
 }

@@ -211,24 +211,6 @@ func TestJWK_Validate(t *testing.T) {
 }
 
 func TestJWK_Validate_X5C(t *testing.T) {
-	selfSigned := func(t *testing.T, key crypto.Signer) *x509.Certificate {
-		template := &x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject:      pkix.Name{CommonName: "example.com"},
-			NotBefore:    time.Now().Add(-time.Hour),
-			NotAfter:     time.Now().Add(time.Hour),
-		}
-		der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
-		if err != nil {
-			t.Fatalf("Failed to create certificate. %s", err)
-		}
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			t.Fatalf("Failed to parse certificate. %s", err)
-		}
-		return cert
-	}
-
 	ecdsaPrivate := makeECDSAP256(t)
 	ecdhPrivate, err := ecdsaPrivate.ECDH()
 	if err != nil {
@@ -246,9 +228,9 @@ func TestJWK_Validate_X5C(t *testing.T) {
 	rsaPrivate := makeRSA(t)
 	x25519Private := makeECDHX25519Private(t)
 
-	ecdsaCertificate := selfSigned(t, ecdsaPrivate)
-	ed25519Certificate := selfSigned(t, ed25519Private)
-	rsaCertificate := selfSigned(t, rsaPrivate)
+	ecdsaCertificate := selfSignedCertificate(t, ecdsaPrivate)
+	ed25519Certificate := selfSignedCertificate(t, ed25519Private)
+	rsaCertificate := selfSignedCertificate(t, rsaPrivate)
 	x25519Certificate, err := LoadCertificate(loadPEM(t, x25519Cert).Bytes)
 	if err != nil {
 		t.Fatalf("Failed to load X25519 certificate. %s", err)
@@ -296,6 +278,84 @@ func TestJWK_Validate_X5C(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestJWK_Ed25519ALG(t *testing.T) {
+	private := makeEdDSA(t)
+	certificate := selfSignedCertificate(t, private)
+
+	testCases := map[string]struct {
+		alg     ALG
+		x5c     bool
+		want    ALG
+		wantErr error
+	}{
+		"Default":           {want: AlgEdDSA},
+		"EdDSA":             {alg: AlgEdDSA, want: AlgEdDSA},
+		"Ed25519":           {alg: AlgEd25519, want: AlgEd25519},
+		"Invalid":           {alg: AlgES256, wantErr: ErrOptions},
+		"X5CDefault":        {x5c: true, want: AlgEdDSA},
+		"X5CEd25519":        {alg: AlgEd25519, x5c: true, want: AlgEd25519},
+		"X5CInvalid":        {alg: AlgES256, x5c: true, wantErr: ErrX509Mismatch},
+		"X5CInvalidOptions": {alg: AlgES256, x5c: true, wantErr: ErrOptions},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			options := JWKOptions{
+				Marshal:  JWKMarshalOptions{Private: true},
+				Metadata: JWKMetadataOptions{ALG: tc.alg},
+			}
+			var jwk JWK
+			var err error
+			if tc.x5c {
+				options.X509.X5C = []*x509.Certificate{certificate}
+				jwk, err = NewJWKFromX5C(options)
+			} else {
+				jwk, err = NewJWKFromKey(private, options)
+			}
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Expected error %v, got %v.", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Failed to create JWK. %s", err)
+			}
+			if jwk.Marshal().ALG != tc.want {
+				t.Fatalf("Expected ALG %q, got %q.", tc.want, jwk.Marshal().ALG)
+			}
+			raw, err := json.Marshal(jwk.Marshal())
+			if err != nil {
+				t.Fatalf("Failed to marshal JWK. %s", err)
+			}
+			parsed, err := NewJWKFromRawJSON(raw, JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+			if err != nil {
+				t.Fatalf("Failed to read JWK. %s", err)
+			}
+			if parsed.Marshal().ALG != tc.want {
+				t.Fatalf("Expected ALG %q after reading, got %q.", tc.want, parsed.Marshal().ALG)
+			}
+		})
+	}
+}
+
+func selfSignedCertificate(t *testing.T, key crypto.Signer) *x509.Certificate {
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "example.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatalf("Failed to create certificate. %s", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("Failed to parse certificate. %s", err)
+	}
+	return cert
 }
 
 func TestJWK_Validate_Padding(t *testing.T) {
