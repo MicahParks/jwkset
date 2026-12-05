@@ -81,22 +81,29 @@ type JWKSMarshal struct {
 }
 
 // JWKSlice converts the JWKSMarshal to a []JWK.
+//
+// Keys that return ErrUnsupportedKey, such as an unknown key type or an unsupported curve, are skipped, the same as
+// the HTTP client does by default. RFC 7517 Section 5 says to ignore JWKs whose key type is not understood. Any other
+// error is returned.
 func (j JWKSMarshal) JWKSlice() ([]JWK, error) {
-	slice := make([]JWK, len(j.Keys))
-	for i, key := range j.Keys {
+	slice := make([]JWK, 0, len(j.Keys))
+	for _, key := range j.Keys {
 		marshalOptions := JWKMarshalOptions{
 			Private: true,
 		}
 		jwk, err := keyUnmarshal(key, marshalOptions, JWKValidateOptions{})
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrUnsupportedKey):
+			continue
+		case err != nil:
 			return nil, fmt.Errorf("failed to unmarshal JWK: %w", err)
 		}
-		slice[i] = jwk
+		slice = append(slice, jwk)
 	}
 	return slice, nil
 }
 
-// ToStorage converts the JWKSMarshal to a Storage.
+// ToStorage converts the JWKSMarshal to a Storage. Unsupported keys are skipped, see JWKSlice.
 func (j JWKSMarshal) ToStorage() (Storage, error) {
 	m := NewMemoryStorage()
 	jwks, err := j.JWKSlice()
