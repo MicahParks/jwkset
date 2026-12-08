@@ -2,6 +2,7 @@ package jwkset
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -1066,6 +1067,42 @@ func TestUnmarshalUnsupported(t *testing.T) {
 	_, err := NewJWKFromMarshal(marshal, marshalOptions, JWKValidateOptions{})
 	if !errors.Is(err, ErrUnsupportedKey) {
 		t.Fatalf("Unsupported key type should return ErrUnsupportedKey. %s", err)
+	}
+}
+
+func TestJWKSMarshalSkipsUnsupported(t *testing.T) {
+	set := JWKSMarshal{
+		Keys: []JWKMarshal{
+			{KTY: "urn:example:future-kty", KID: "unknown-kty"},
+			{KTY: KtyOKP, CRV: CrvEd448, KID: "unsupported-curve", X: eddsaPublic},
+			{KTY: KtyOKP, CRV: CrvEd25519, KID: "supported", X: eddsaPublic},
+		},
+	}
+
+	jwks, err := set.JWKSlice()
+	if err != nil {
+		t.Fatalf("Unsupported keys should be skipped. %s", err)
+	}
+	if len(jwks) != 1 || jwks[0].Marshal().KID != "supported" {
+		t.Fatalf("Expected only the supported key, got %d keys.", len(jwks))
+	}
+
+	store, err := set.ToStorage()
+	if err != nil {
+		t.Fatalf("Unsupported keys should be skipped. %s", err)
+	}
+	all, err := store.KeyReadAll(context.Background())
+	if err != nil {
+		t.Fatalf("Failed to read keys from storage. %s", err)
+	}
+	if len(all) != 1 || all[0].Marshal().KID != "supported" {
+		t.Fatalf("Expected only the supported key in storage, got %d keys.", len(all))
+	}
+
+	set.Keys = append(set.Keys, JWKMarshal{KTY: KtyOKP, CRV: CrvEd25519, KID: "invalid", X: "not base64url!"})
+	_, err = set.JWKSlice()
+	if err == nil || errors.Is(err, ErrUnsupportedKey) {
+		t.Fatalf("An invalid key of a supported type should still return an error. %v", err)
 	}
 }
 
