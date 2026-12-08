@@ -1,4 +1,5 @@
 $(function () {
+  toolStart();
   let jwkInspectButton = $('#jwk-inspect-button');
   let jwkInput = $('#jwk-input');
   let inspectResults = $('#inspect-results');
@@ -72,6 +73,6 @@ $(function () {
     let data = {
       jwk: jwkInput.val(),
     };
-    postReCAPTCHA('inspect', complete, data, pathAPIInspect, reCAPTCHASiteKey);
+    callTool('inspect', data, complete, jwkInspectButton);
   });
 });

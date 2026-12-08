@@ -1,13 +1,13 @@
 {{- define "inspect.gohtml.header" -}}
   <script defer src="/js/inspect.js"></script>
 {{- end -}}
-{{- /*gotype: github.com/MicahParks/jwkset/website/handle/template.InspectData*/ -}}
+{{- /*gotype: github.com/MicahParks/jwkset/website/cmd/build.page*/ -}}
 
 {{- /*Header*/}}
 <div class="bg-white py-8">
   <div class="mx-auto max-w-7xl px-6 lg:px-8">
     <div class="mx-auto max-w-4xl lg:mx-0">
-      <a href="{{.WrapperData.Link.GitHub}}"
+      <a href="{{.Link.GitHub}}"
          class="text-base font-semibold leading-7 text-indigo-600">
         Open source self-host instructions here
       </a>
@@ -35,7 +35,7 @@
           <p class="mt-1 text-sm text-gray-700">
             Paste a JWK to inspect it. Validity status and cryptographic keys will be returned in PEM format.
             <br/>
-            Do not upload a JWK with private key material unless this website is self-hosted.
+            The JWK is read in this browser and never leaves it.
           </p>
         </div>
         <div>

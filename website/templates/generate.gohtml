@@ -1,13 +1,13 @@
 {{- define "generate.gohtml.header" -}}
   <script defer src="/js/generate.js"></script>
 {{- end -}}
-{{- /*gotype: github.com/MicahParks/jwkset/website/handle/template.GenerateData*/ -}}
+{{- /*gotype: github.com/MicahParks/jwkset/website/cmd/build.page*/ -}}
 
 {{- /*Header*/}}
 <div class="bg-white py-8">
   <div class="mx-auto max-w-7xl px-6 lg:px-8">
     <div class="mx-auto max-w-4xl lg:mx-0">
-      <a href="{{.WrapperData.Link.GitHub}}"
+      <a href="{{.Link.GitHub}}"
          class="text-base font-semibold leading-7 text-indigo-600">
         Open source self-host instructions here
       </a>
@@ -35,7 +35,7 @@
           <p class="mt-1 text-sm text-gray-700">
             Generate a JWK given a PEM encoded key or certificate.
             <br/>
-            Do not upload a private key unless this website is self-hosted.
+            The key is read in this browser and never leaves it.
           </p>
         </div>
         <div>
@@ -253,9 +253,9 @@ MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBtW2F+MPtPcN+t5YtYcq8dluVBimcJ3cwTT/Hqrls0iHz
             Generate a new key
           </h2>
           <p class="mt-1 text-sm text-gray-700">
-            Generate a new key given and receive the JWK, PKIX public key, and PKCS #8 private key.
+            Generate a new key and receive the JWK, PKIX public key, and PKCS #8 private key.
             <br/>
-            Only trust the private key if you are self-hosting this website.
+            The key is generated in this browser and never leaves it.
           </p>
         </div>
         <div>

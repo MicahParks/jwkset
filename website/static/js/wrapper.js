@@ -23,31 +23,42 @@ function scroll(e) {
   }, 500);
 }
 
-function postReCAPTCHA(action, complete, data, postURL, siteKey) {
-  if (reCAPTCHASiteKey === '') {
-    $.ajax(postURL, {
-      accepts: 'application/json',
-      contentType: 'application/json',
-      data: JSON.stringify(data),
-      dataType: 'json',
-      method: 'POST',
-      complete: complete,
-    });
-    return
+let toolWorker;
+let toolCallID = 0;
+const toolCalls = new Map();
+
+function toolStart() {
+  if (toolWorker) {
+    return;
   }
-  grecaptcha.ready(function () {
-    grecaptcha.execute(siteKey, {action: action}).then(function (token) {
-      $.ajax(postURL, {
-        accepts: 'application/json',
-        contentType: 'application/json',
-        data: JSON.stringify(data),
-        dataType: 'json',
-        headers: {
-          'g-recaptcha-response': token,
-        },
-        method: 'POST',
-        complete: complete,
-      });
-    });
+  toolWorker = new Worker('/js/worker.js');
+  toolWorker.onmessage = function (e) {
+    const done = toolCalls.get(e.data.id);
+    toolCalls.delete(e.data.id);
+    done(e.data.status, e.data.data);
+  };
+  toolWorker.onerror = function () {
+    toolWorker.terminate();
+    toolWorker = undefined;
+    for (const done of toolCalls.values()) {
+      done(500, {message: 'The browser failed to start the tools.'});
+    }
+    toolCalls.clear();
+  };
+  toolWorker.postMessage({url: wasmURL});
+}
+
+function callTool(fn, data, complete, button) {
+  toolStart();
+  let icon = button.find('i');
+  let iconClass = icon.attr('class');
+  button.prop('disabled', true);
+  icon.attr('class', 'fa-solid fa-spinner fa-spin fa-lg');
+  const id = ++toolCallID;
+  toolCalls.set(id, function (status, data) {
+    button.prop('disabled', false);
+    icon.attr('class', iconClass);
+    complete({status: status, responseJSON: {data: data}});
   });
+  toolWorker.postMessage({id: id, fn: fn, data: data});
 }

@@ -6,6 +6,7 @@ const keyTypeMLDSA = 'ML-DSA';
 const keyTypeSymmetric = 'Symmetric';
 
 $(function () {
+  toolStart();
   let newGenButton = $('#new-gen-button');
   let newKeyType = $('input[name="new-key-type"]');
   let newKeyID = $('#new-key-id');
@@ -131,7 +132,7 @@ $(function () {
       pem: pemInput.val(),
       use: pemKeyUse.val(),
     };
-    postReCAPTCHA('pemGen', pemGenCompete, data, pathAPIPemGen, reCAPTCHASiteKey);
+    callTool('pem', data, pemGenCompete, pemGenButton);
   });
 
   pemInput.on('input', function () {
@@ -221,7 +222,7 @@ $(function () {
       rsaBits: parseInt(newRSABitsChoice.filter(':checked').val()),
       ecCurve: newECDSACurveChoice.filter(':checked').val(),
     };
-    postReCAPTCHA('newGen', newGenCompete, data, pathAPINewGen, reCAPTCHASiteKey);
+    callTool('generate', data, newGenCompete, newGenButton);
   });
 
   let rsaAlgs = [

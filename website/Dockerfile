@@ -1,11 +1,12 @@
 FROM golang:1 AS builder
 WORKDIR /app
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -ldflags "-s -w" -o jwksetcom -trimpath cmd/server/*.go
+ARG BUILD
+RUN go run ./cmd/build -out /dist -build "$BUILD"
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /jwksetcom ./cmd/server
 
-# CA certificates required for reCAPTCHA verification on jwkset.com
-FROM alpine:latest
-COPY --from=builder /app/jwksetcom /jwksetcom
+FROM scratch
+COPY --from=builder /jwksetcom /jwksetcom
+COPY --from=builder /dist /dist
 USER 10001
-ENV CONFIG_JSON='{}'
-CMD ["/jwksetcom"]
+CMD ["/jwksetcom", "-dir", "/dist"]
