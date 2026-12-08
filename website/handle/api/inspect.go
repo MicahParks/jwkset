@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
@@ -95,7 +96,7 @@ func (i *Inspect) Respond(r *http.Request) (code int, body []byte, err error) {
 	var block *pem.Block
 	switch k := key.(type) {
 	case []byte:
-	case *ecdh.PrivateKey, ed25519.PrivateKey, *ecdsa.PrivateKey, *rsa.PrivateKey:
+	case *ecdh.PrivateKey, ed25519.PrivateKey, *ecdsa.PrivateKey, *mldsa.PrivateKey, *rsa.PrivateKey:
 		priv, err = x509.MarshalPKCS8PrivateKey(k)
 		if err != nil {
 			return api.ErrorResponse(ctx, http.StatusInternalServerError, fmt.Sprintf("Failed to PKCS #8 marshal private key: %s.", err))
@@ -104,7 +105,7 @@ func (i *Inspect) Respond(r *http.Request) (code int, body []byte, err error) {
 		if err != nil {
 			return api.ErrorResponse(ctx, http.StatusInternalServerError, fmt.Sprintf("Failed to PKIX marshal public key: %s.", err))
 		}
-	case *ecdh.PublicKey, ed25519.PublicKey, *ecdsa.PublicKey, *rsa.PublicKey:
+	case *ecdh.PublicKey, ed25519.PublicKey, *ecdsa.PublicKey, *mldsa.PublicKey, *rsa.PublicKey:
 		pub, err = x509.MarshalPKIXPublicKey(k)
 		if err != nil {
 			return api.ErrorResponse(ctx, http.StatusInternalServerError, fmt.Sprintf("Failed to PKIX marshal public key: %s.", err))

@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -33,6 +34,7 @@ const (
 	KeyTypeECDSA     keyType = "ECDSA"
 	KeyTypeEd25519   keyType = "Ed25519"
 	KeyTypeX25519    keyType = "X25519"
+	KeyTypeMLDSA     keyType = "ML-DSA"
 	KeyTypeSymmetric keyType = "Symmetric"
 )
 
@@ -40,7 +42,7 @@ type keyType string
 
 func (k keyType) valid() bool {
 	switch k {
-	case KeyTypeRSA, KeyTypeECDSA, KeyTypeEd25519, KeyTypeX25519, KeyTypeSymmetric:
+	case KeyTypeRSA, KeyTypeECDSA, KeyTypeEd25519, KeyTypeX25519, KeyTypeMLDSA, KeyTypeSymmetric:
 		return true
 	default:
 		return false
@@ -86,8 +88,24 @@ func (n NewGenReqData) DefaultsAndValidate() (NewGenReqData, error) {
 		default:
 			return n, fmt.Errorf(`%w: "ecCurve" attribute must be "P-256", "P-384", or "P-521"`, jt.ErrDefaultsAndValidate)
 		}
+	case KeyTypeMLDSA:
+		if _, ok := mldsaParameters(n.ALG); !ok {
+			return n, fmt.Errorf(`%w: "alg" attribute must be "ML-DSA-44", "ML-DSA-65", or "ML-DSA-87"`, jt.ErrDefaultsAndValidate)
+		}
 	}
 	return n, nil
+}
+
+func mldsaParameters(alg jwkset.ALG) (mldsa.Parameters, bool) {
+	switch alg {
+	case jwkset.AlgMLDSA44:
+		return mldsa.MLDSA44(), true
+	case jwkset.AlgMLDSA65:
+		return mldsa.MLDSA65(), true
+	case jwkset.AlgMLDSA87:
+		return mldsa.MLDSA87(), true
+	}
+	return mldsa.Parameters{}, false
 }
 
 type NewGen struct {
@@ -173,6 +191,19 @@ func (n *NewGen) Respond(r *http.Request) (code int, body []byte, err error) {
 		priv = xPriv
 		pub = xPriv.Public()
 		l.InfoContext(ctx, "Generated X25519 private key.")
+	case KeyTypeMLDSA:
+		params, _ := mldsaParameters(reqData.ALG)
+		mlPriv, err := mldsa.GenerateKey(params)
+		if err != nil {
+			l.ErrorContext(ctx,
+				"Failed to generate ML-DSA private key.",
+				hhconst.LogErr, err,
+			)
+			return api.ErrorResponse(ctx, http.StatusInternalServerError, hhconst.RespInternalServerError)
+		}
+		priv = mlPriv
+		pub = mlPriv.Public()
+		l.InfoContext(ctx, "Generated ML-DSA private key.")
 	case KeyTypeSymmetric:
 		b := make([]byte, 64)
 		_, err := rand.Read(b)

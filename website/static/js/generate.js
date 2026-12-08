@@ -2,6 +2,7 @@ const keyTypeRSA = 'RSA';
 const keyTypeECDSA = 'ECDSA';
 const keyTypeEd25519 = 'Ed25519';
 const keyTypeX25519 = 'X25519';
+const keyTypeMLDSA = 'ML-DSA';
 const keyTypeSymmetric = 'Symmetric';
 
 $(function () {
@@ -244,6 +245,12 @@ $(function () {
   ];
   let ed25519Algs = [
     'EdDSA',
+    'Ed25519',
+  ];
+  let mldsaAlgs = [
+    'ML-DSA-44',
+    'ML-DSA-65',
+    'ML-DSA-87',
   ];
   let x25519Algs = [
     'ECDH-ES',
@@ -275,7 +282,7 @@ $(function () {
 
   const emptySelection = '<option value="" selected></option>';
   pemKeyAlg.append(emptySelection);
-  let pemAlgs = rsaAlgs.concat(ecdsaAlgs, ed25519Algs, x25519Algs);
+  let pemAlgs = rsaAlgs.concat(ecdsaAlgs, ed25519Algs, mldsaAlgs, x25519Algs);
   for (let i = 0; i < pemAlgs.length; i++) {
     let alg = pemAlgs[i];
     pemKeyAlg.append(`<option value="${alg}">${alg}</option>`);
@@ -303,6 +310,12 @@ $(function () {
         hide(newKeyAlgOptional);
         algs = ed25519Algs;
         break;
+      case keyTypeMLDSA:
+        hide(newECDSACurve);
+        hide(newRSABits);
+        hide(newKeyAlgOptional);
+        algs = mldsaAlgs;
+        break;
       case keyTypeX25519:
         hide(newECDSACurve);
         hide(newRSABits);
@@ -321,16 +334,17 @@ $(function () {
         break;
     }
     newKeyAlg.empty();
-    if (keyType === keyTypeEd25519) {
-      newKeyAlg.prop('disabled', true);
-      newKeyAlg.append('<option value="EdDSA" selected>EdDSA</option>');
-    } else {
-      newKeyAlg.prop('disabled', false);
+    let requiredAlg = {
+      [keyTypeEd25519]: 'EdDSA',
+      [keyTypeMLDSA]: 'ML-DSA-65',
+    }[keyType];
+    if (requiredAlg === undefined) {
       newKeyAlg.append(emptySelection);
-      for (let i = 0; i < algs.length; i++) {
-        let alg = algs[i];
-        newKeyAlg.append(`<option value="${alg}">${alg}</option>`);
-      }
+    }
+    for (let i = 0; i < algs.length; i++) {
+      let alg = algs[i];
+      let selected = alg === requiredAlg ? ' selected' : '';
+      newKeyAlg.append(`<option value="${alg}"${selected}>${alg}</option>`);
     }
     let selectionSignature = '<option value="sig">Signature</option>';
     let selectionEncryption = '<option value="enc">Encryption</option>';
@@ -341,6 +355,7 @@ $(function () {
         newUse.append(selectionSignature);
         break;
       case keyTypeEd25519:
+      case keyTypeMLDSA:
         newUse.empty();
         newUse.append(emptySelection);
         newUse.append(selectionSignature);
