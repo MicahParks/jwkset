@@ -95,7 +95,7 @@ This project supports the following key types:
 * [Module-Lattice-Based Digital Signature Algorithm (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final) (ML-DSA-44,
   ML-DSA-65, and ML-DSA-87), as `AKP` JWKs ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964))
     * Go Types: `*mldsa.PrivateKey` and `*mldsa.PublicKey`
-    * Requires Go 1.27 or later; with older Go, or the FIPS 140-3 Go Cryptographic Module v1.0.0, `AKP` JWKs are
+    * Unavailable with the FIPS 140-3 Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0`), where `AKP` JWKs are
       unsupported keys
 * [Rivest–Shamir–Adleman (RSA)](https://en.wikipedia.org/wiki/RSA_(cryptosystem))
     * Go Types: `*rsa.PrivateKey` and `*rsa.PublicKey`

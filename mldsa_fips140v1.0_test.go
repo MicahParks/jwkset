@@ -1,4 +1,4 @@
-//go:build !go1.27 || fips140v1.0
+//go:build fips140v1.0
 
 package jwkset
 

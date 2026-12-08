@@ -1,4 +1,4 @@
-//go:build !go1.27 || fips140v1.0
+//go:build fips140v1.0
 
 package jwkset
 
@@ -15,5 +15,5 @@ func akpMarshal(_ *JWKMarshal, _ any, _ JWKMarshalOptions) (bool, error) {
 }
 
 func akpUnmarshal(_ JWKMarshal, _ JWKMarshalOptions) (any, error) {
-	return nil, fmt.Errorf("%w: %s (kty) requires Go 1.27 or later, without the FIPS 140-3 Go Cryptographic Module v1.0.0", ErrUnsupportedKey, KtyAKP)
+	return nil, fmt.Errorf("%w: %s (kty) is unavailable with the FIPS 140-3 Go Cryptographic Module v1.0.0", ErrUnsupportedKey, KtyAKP)
 }
