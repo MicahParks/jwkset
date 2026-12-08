@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"syscall/js"
 
 	"github.com/MicahParks/jwkset/website/tool"
@@ -44,18 +43,11 @@ func respond[Req, Resp any](args []js.Value, f func(Req) (Resp, error)) response
 	out, err := f(req)
 	switch {
 	case errors.Is(err, tool.ErrRequest):
-		return response{Status: http.StatusUnprocessableEntity, Data: message{Message: sentence(strings.TrimPrefix(err.Error(), tool.ErrRequest.Error()+": "))}}
+		return response{Status: http.StatusUnprocessableEntity, Data: message{Message: tool.Message(err)}}
 	case err != nil:
-		return response{Status: http.StatusInternalServerError, Data: message{Message: sentence(err.Error())}}
+		return response{Status: http.StatusInternalServerError, Data: message{Message: tool.Message(err)}}
 	}
 	return response{Status: http.StatusOK, Data: out}
-}
-
-func sentence(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:] + "."
 }
 
 func main() {

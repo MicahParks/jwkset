@@ -1,0 +1,175 @@
+<template id="key-template">
+  <div>
+    <p class="mt-4 text-sm text-gray-700">
+      Thumbprint (RFC 7638, SHA-256):
+      <code class="break-all text-gray-900" data-field="thumbprint"></code>
+    </p>
+    <ul role="list" class="mt-4 grid grid-cols-1 gap-6 sm:grid-cols-2">
+      <li data-card="jwk" class="col-span-2 sm:col-span-1 divide-y divide-gray-200 rounded-lg bg-white shadow">
+        <div class="flex w-full items-center justify-between gap-x-4 p-6">
+          <div class="flex-1">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 class="text-lg font-medium text-gray-900">
+                JSON Web Key
+              </h3>
+              <span data-material="private"
+                    class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/10">
+                <i class="fa-solid fa-lock"></i>
+                Private · keep secret
+              </span>
+              <span data-material="secret"
+                    class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/10">
+                <i class="fa-solid fa-lock"></i>
+                Secret · keep secret
+              </span>
+              <span data-material="public"
+                    class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">
+                <i class="fa-solid fa-lock-open"></i>
+                Public · safe to publish
+              </span>
+            </div>
+            <p data-material="private" class="mt-1 text-sm text-gray-500">
+              The key in JWK format, with its private key material. Never publish it.
+            </p>
+            <p data-material="secret" class="mt-1 text-sm text-gray-500">
+              The symmetric key in JWK format. Anyone who has it can use the key, so never publish it.
+            </p>
+            <p data-material="public" class="mt-1 text-sm text-gray-500">
+              The key in JWK format. It holds only public key material.
+            </p>
+          </div>
+          <div class="flex flex-col gap-y-2">
+            <button data-copy type="button"
+                    class="inline-flex items-center justify-between gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
+              Copy
+              <i class="fa-solid fa-copy fa-lg"></i>
+            </button>
+            <button data-copy-set data-material="public" type="button"
+                    class="inline-flex items-center justify-between gap-x-2 rounded-md bg-white px-3.5 py-2.5 text-sm font-semibold text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 hover:bg-gray-50">
+              Copy as JWK Set
+              <i class="fa-solid fa-copy fa-lg"></i>
+            </button>
+          </div>
+        </div>
+        <div>
+          <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
+                    class="language-json text-sm text-white block" data-field="jwk"></code></pre>
+        </div>
+      </li>
+      <li data-card="publicJWK" class="col-span-2 sm:col-span-1 divide-y divide-gray-200 rounded-lg bg-white shadow">
+        <div class="flex w-full items-center justify-between gap-x-4 p-6">
+          <div class="flex-1">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 class="text-lg font-medium text-gray-900">
+                Public JWK
+              </h3>
+              <span class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">
+                <i class="fa-solid fa-lock-open"></i>
+                Public · safe to publish
+              </span>
+            </div>
+            <p class="mt-1 text-sm text-gray-500">
+              The JWK without its private key material: what goes in a published JWK Set.
+            </p>
+          </div>
+          <div class="flex flex-col gap-y-2">
+            <button data-copy type="button"
+                    class="inline-flex items-center justify-between gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
+              Copy
+              <i class="fa-solid fa-copy fa-lg"></i>
+            </button>
+            <button data-copy-set type="button"
+                    class="inline-flex items-center justify-between gap-x-2 rounded-md bg-white px-3.5 py-2.5 text-sm font-semibold text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 hover:bg-gray-50">
+              Copy as JWK Set
+              <i class="fa-solid fa-copy fa-lg"></i>
+            </button>
+          </div>
+        </div>
+        <div>
+          <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
+                    class="language-json text-sm text-white block" data-field="publicJWK"></code></pre>
+        </div>
+      </li>
+      <li data-card="pkix" class="col-span-2 sm:col-span-1 divide-y divide-gray-200 rounded-lg bg-white shadow">
+        <div class="flex w-full items-center justify-between gap-x-4 p-6">
+          <div class="flex-1">
+            <h3 class="text-lg font-medium text-gray-900">
+              PKIX (Public Key)
+            </h3>
+            <p class="mt-1 text-sm text-gray-500">
+              The public key in PKIX, ASN.1 DER, PEM encoding.
+            </p>
+          </div>
+          <button data-copy type="button"
+                  class="inline-flex items-center gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
+            Copy
+            <i class="fa-solid fa-copy fa-lg"></i>
+          </button>
+        </div>
+        <div>
+          <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
+                    class="text-sm text-white block" data-field="pkix"></code></pre>
+        </div>
+      </li>
+      <li data-card="pkcs8" class="col-span-2 sm:col-span-1 divide-y divide-gray-200 rounded-lg bg-white shadow">
+        <div class="flex w-full items-center justify-between gap-x-4 p-6">
+          <div class="flex-1">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 class="text-lg font-medium text-gray-900">
+                PKCS #8 (Private Key)
+              </h3>
+              <span class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/10">
+                <i class="fa-solid fa-lock"></i>
+                Private · keep secret
+              </span>
+            </div>
+            <p class="mt-1 text-sm text-gray-500">
+              The private key in PKCS #8, ASN.1 DER, PEM encoding.
+            </p>
+          </div>
+          <button data-copy type="button"
+                  class="inline-flex items-center gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
+            Copy
+            <i class="fa-solid fa-copy fa-lg"></i>
+          </button>
+        </div>
+        <div>
+          <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
+                    class="text-sm text-white block" data-field="pkcs8"></code></pre>
+        </div>
+      </li>
+    </ul>
+  </div>
+</template>
+<template id="set-key-template">
+  <details class="group rounded-lg bg-gray-100 ring-1 ring-inset ring-gray-200">
+    <summary class="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm">
+      <i class="fa-solid fa-chevron-right text-gray-500 transition-transform group-open:rotate-90"></i>
+      <span class="font-semibold text-gray-900" data-field="index"></span>
+      <span class="text-gray-700" data-field="summary"></span>
+      <span data-material="private"
+            class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/10">
+        <i class="fa-solid fa-lock"></i>
+        Private
+      </span>
+      <span data-material="secret"
+            class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-600/10">
+        <i class="fa-solid fa-lock"></i>
+        Secret
+      </span>
+      <span data-material="public"
+            class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">
+        <i class="fa-solid fa-lock-open"></i>
+        Public
+      </span>
+      <span data-material="invalid"
+            class="inline-flex flex-shrink-0 items-center gap-x-1 rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-medium text-white">
+        <i class="fa-solid fa-circle-xmark"></i>
+        Invalid
+      </span>
+      <code class="break-all text-gray-500" data-field="thumbprint"></code>
+      <span class="basis-full text-red-700" data-field="error"></span>
+    </summary>
+    <div class="px-4 pb-4" data-field="key"></div>
+  </details>
+</template>

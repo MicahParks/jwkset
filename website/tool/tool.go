@@ -9,11 +9,13 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
+	_ "crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/MicahParks/jwkset"
 )
@@ -31,44 +33,62 @@ const (
 	KeyTypeSymmetric KeyType = "Symmetric"
 )
 
+type Material string
+
+const (
+	MaterialPrivate Material = "private"
+	MaterialSecret  Material = "secret"
+	MaterialPublic  Material = "public"
+)
+
+type Key struct {
+	JWK        string   `json:"jwk"`
+	PublicJWK  string   `json:"publicJWK"`
+	Material   Material `json:"material"`
+	Thumbprint string   `json:"thumbprint"`
+	PKCS8      string   `json:"pkcs8,omitempty"`
+	PKIX       string   `json:"pkix,omitempty"`
+}
+
 type GenerateReq struct {
-	ALG     jwkset.ALG      `json:"alg"`
-	KEYOPS  []jwkset.KEYOPS `json:"keyops"`
-	KeyType KeyType         `json:"keyType"`
-	KID     string          `json:"kid"`
-	USE     jwkset.USE      `json:"use"`
+	ALG           jwkset.ALG      `json:"alg"`
+	KEYOPS        []jwkset.KEYOPS `json:"keyops"`
+	KeyType       KeyType         `json:"keyType"`
+	KID           string          `json:"kid"`
+	ThumbprintKID bool            `json:"thumbprintKID"`
+	USE           jwkset.USE      `json:"use"`
 
 	RSABits int        `json:"rsaBits"`
 	ECCurve jwkset.CRV `json:"ecCurve"`
 }
 
-type GenerateResp struct {
-	JWK   string `json:"jwk"`
-	PKCS8 string `json:"pkcs8"`
-	PKIX  string `json:"pkix"`
-}
+type GenerateResp = Key
 
 type InspectReq struct {
 	JWK string `json:"jwk"`
 }
 
+type InspectKey struct {
+	Key
+	Error string `json:"error,omitempty"`
+}
+
 type InspectResp struct {
-	JWK   string `json:"jwk"`
-	PKCS8 string `json:"pkcs8"`
-	PKIX  string `json:"pkix"`
+	Set       bool         `json:"set"`
+	Keys      []InspectKey `json:"keys"`
+	PublicSet string       `json:"publicSet,omitempty"`
 }
 
 type PEMReq struct {
-	ALG    jwkset.ALG      `json:"alg"`
-	KEYOPS []jwkset.KEYOPS `json:"keyops"`
-	KID    string          `json:"kid"`
-	PEM    string          `json:"pem"`
-	USE    jwkset.USE      `json:"use"`
+	ALG           jwkset.ALG      `json:"alg"`
+	KEYOPS        []jwkset.KEYOPS `json:"keyops"`
+	KID           string          `json:"kid"`
+	PEM           string          `json:"pem"`
+	ThumbprintKID bool            `json:"thumbprintKID"`
+	USE           jwkset.USE      `json:"use"`
 }
 
-type PEMResp struct {
-	JWK string `json:"jwk"`
-}
+type PEMResp = Key
 
 func Generate(req GenerateReq) (GenerateResp, error) {
 	err := validateMetadata(req.ALG, req.KEYOPS, req.USE)
@@ -108,7 +128,7 @@ func Generate(req GenerateReq) (GenerateResp, error) {
 		}
 		key, err = mldsa.GenerateKey(params)
 	case KeyTypeSymmetric:
-		b := make([]byte, 64)
+		b := make([]byte, symmetricSize(req.ALG))
 		_, err = rand.Read(b)
 		key = b
 	default:
@@ -118,54 +138,77 @@ func Generate(req GenerateReq) (GenerateResp, error) {
 		return GenerateResp{}, fmt.Errorf("failed to generate the %s key: %w", req.KeyType, err)
 	}
 
-	jwk, err := jwkset.NewJWKFromKey(key, jwkset.JWKOptions{
+	jwk, err := newJWK(fromKey(key), jwkset.JWKOptions{
 		Marshal:  jwkset.JWKMarshalOptions{Private: true},
 		Metadata: metadata(req.ALG, req.KEYOPS, req.KID, req.USE),
-	})
+	}, req.ThumbprintKID)
 	if err != nil {
 		return GenerateResp{}, fmt.Errorf("failed to create the JWK: %w", err)
 	}
-	j, err := indent(jwk)
-	if err != nil {
-		return GenerateResp{}, err
-	}
-	pkcs8, pkix, err := pemEncode(key)
-	if err != nil {
-		return GenerateResp{}, err
-	}
-	return GenerateResp{
-		JWK:   j,
-		PKCS8: pkcs8,
-		PKIX:  pkix,
-	}, nil
+	return result(jwk, true)
 }
 
 func Inspect(req InspectReq) (InspectResp, error) {
 	if req.JWK == "" {
 		return InspectResp{}, fmt.Errorf(`%w: "jwk" is required`, ErrRequest)
 	}
-	var marshal jwkset.JWKMarshal
-	err := json.Unmarshal([]byte(req.JWK), &marshal)
+	var set struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	err := json.Unmarshal([]byte(req.JWK), &set)
 	if err != nil {
-		return InspectResp{}, fmt.Errorf("%w: failed to parse the JWK as JSON: %w", ErrRequest, err)
+		return InspectResp{}, fmt.Errorf("%w: failed to parse the input as JSON: %w", ErrRequest, err)
+	}
+	if set.Keys == nil {
+		key, err := inspectOne([]byte(req.JWK))
+		if err != nil {
+			return InspectResp{}, fmt.Errorf("%w: %w", ErrRequest, err)
+		}
+		return InspectResp{Keys: []InspectKey{{Key: key}}}, nil
+	}
+
+	resp := InspectResp{
+		Set:  true,
+		Keys: make([]InspectKey, 0, len(set.Keys)),
+	}
+	public := jwkset.JWKSMarshal{Keys: []jwkset.JWKMarshal{}}
+	for _, raw := range set.Keys {
+		key, err := inspectOne(raw)
+		if err != nil {
+			resp.Keys = append(resp.Keys, InspectKey{Error: Message(err)})
+			continue
+		}
+		resp.Keys = append(resp.Keys, InspectKey{Key: key})
+		if key.PublicJWK != "" {
+			var m jwkset.JWKMarshal
+			err = json.Unmarshal([]byte(key.PublicJWK), &m)
+			if err != nil {
+				return InspectResp{}, fmt.Errorf("failed to parse a public JWK: %w", err)
+			}
+			public.Keys = append(public.Keys, m)
+		}
+	}
+	if len(public.Keys) > 0 {
+		b, err := json.MarshalIndent(public, "", "  ")
+		if err != nil {
+			return InspectResp{}, fmt.Errorf("failed to marshal the public JWK Set: %w", err)
+		}
+		resp.PublicSet = string(b)
+	}
+	return resp, nil
+}
+
+func inspectOne(raw []byte) (Key, error) {
+	var marshal jwkset.JWKMarshal
+	err := json.Unmarshal(raw, &marshal)
+	if err != nil {
+		return Key{}, fmt.Errorf("failed to parse the JWK as JSON: %w", err)
 	}
 	jwk, err := jwkset.NewJWKFromMarshal(marshal, jwkset.JWKMarshalOptions{Private: true}, jwkset.JWKValidateOptions{})
 	if err != nil {
-		return InspectResp{}, fmt.Errorf("%w: failed to validate the JWK: %w", ErrRequest, err)
+		return Key{}, fmt.Errorf("failed to validate the JWK: %w", err)
 	}
-	j, err := indent(jwk)
-	if err != nil {
-		return InspectResp{}, err
-	}
-	pkcs8, pkix, err := pemEncode(jwk.Key())
-	if err != nil {
-		return InspectResp{}, err
-	}
-	return InspectResp{
-		JWK:   j,
-		PKCS8: pkcs8,
-		PKIX:  pkix,
-	}, nil
+	return result(jwk, true)
 }
 
 func PEM(req PEMReq) (PEMResp, error) {
@@ -193,7 +236,7 @@ func PEM(req PEMReq) (PEMResp, error) {
 			return PEMResp{}, fmt.Errorf("%w: failed to load the certificates: %w", ErrRequest, err)
 		}
 		options.X509 = jwkset.JWKX509Options{X5C: certs}
-		jwk, err = jwkset.NewJWKFromX5C(options)
+		jwk, err = newJWK(jwkset.NewJWKFromX5C, options, req.ThumbprintKID)
 		if err != nil {
 			return PEMResp{}, fmt.Errorf("%w: failed to create the JWK from the certificates: %w", ErrRequest, err)
 		}
@@ -202,16 +245,91 @@ func PEM(req PEMReq) (PEMResp, error) {
 		if err != nil {
 			return PEMResp{}, fmt.Errorf("%w: failed to load the key: %w", ErrRequest, err)
 		}
-		jwk, err = jwkset.NewJWKFromKey(key, options)
+		jwk, err = newJWK(fromKey(key), options, req.ThumbprintKID)
 		if err != nil {
 			return PEMResp{}, fmt.Errorf("%w: failed to create the JWK from the key: %w", ErrRequest, err)
 		}
 	}
-	j, err := indent(jwk)
-	if err != nil {
-		return PEMResp{}, err
+	return result(jwk, false)
+}
+
+func fromKey(key any) func(jwkset.JWKOptions) (jwkset.JWK, error) {
+	return func(options jwkset.JWKOptions) (jwkset.JWK, error) {
+		return jwkset.NewJWKFromKey(key, options)
 	}
-	return PEMResp{JWK: j}, nil
+}
+
+func newJWK(create func(jwkset.JWKOptions) (jwkset.JWK, error), options jwkset.JWKOptions, thumbprintKID bool) (jwkset.JWK, error) {
+	jwk, err := create(options)
+	if err != nil || !thumbprintKID {
+		return jwk, err
+	}
+	options.Metadata.KID, err = jwk.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return jwkset.JWK{}, fmt.Errorf("failed to compute the thumbprint: %w", err)
+	}
+	return create(options)
+}
+
+func result(jwk jwkset.JWK, withPEM bool) (Key, error) {
+	var key Key
+	var err error
+	key.JWK, err = indent(jwk)
+	if err != nil {
+		return Key{}, err
+	}
+	key.Thumbprint, err = jwk.Thumbprint(crypto.SHA256)
+	if err != nil {
+		return Key{}, fmt.Errorf("failed to compute the thumbprint: %w", err)
+	}
+
+	switch jwk.Key().(type) {
+	case []byte:
+		key.Material = MaterialSecret
+	case *ecdh.PrivateKey, ed25519.PrivateKey, *ecdsa.PrivateKey, *mldsa.PrivateKey, *rsa.PrivateKey:
+		key.Material = MaterialPrivate
+		public, err := jwkset.NewJWKFromMarshal(jwk.Marshal(), jwkset.JWKMarshalOptions{}, jwkset.JWKValidateOptions{})
+		if err != nil {
+			return Key{}, fmt.Errorf("failed to create the public JWK: %w", err)
+		}
+		key.PublicJWK, err = indent(public)
+		if err != nil {
+			return Key{}, err
+		}
+	default:
+		key.Material = MaterialPublic
+		key.PublicJWK = key.JWK
+	}
+
+	if withPEM {
+		key.PKCS8, key.PKIX, err = pemEncode(jwk.Key())
+		if err != nil {
+			return Key{}, err
+		}
+	}
+	return key, nil
+}
+
+func symmetricSize(alg jwkset.ALG) int {
+	switch alg {
+	case jwkset.AlgA128KW, jwkset.AlgA128GCMKW, jwkset.AlgA128GCM:
+		return 16
+	case jwkset.AlgA192KW, jwkset.AlgA192GCMKW, jwkset.AlgA192GCM:
+		return 24
+	case jwkset.AlgHS256, jwkset.AlgA256KW, jwkset.AlgA256GCMKW, jwkset.AlgA256GCM, jwkset.AlgA128CBCHS256:
+		return 32
+	case jwkset.AlgHS384, jwkset.AlgA192CBCHS384:
+		return 48
+	}
+	return 64
+}
+
+func Message(err error) string {
+	m := strings.TrimPrefix(err.Error(), ErrRequest.Error()+": ")
+	if m == "" {
+		return m
+	}
+	return strings.ToUpper(m[:1]) + m[1:] + "."
 }
 
 func validateMetadata(alg jwkset.ALG, keyops []jwkset.KEYOPS, use jwkset.USE) error {
