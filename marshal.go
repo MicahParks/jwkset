@@ -48,6 +48,7 @@ type OtherPrimes struct {
 // https://www.rfc-editor.org/rfc/rfc7517
 // https://www.rfc-editor.org/rfc/rfc7518
 // https://www.rfc-editor.org/rfc/rfc8037
+// https://www.rfc-editor.org/rfc/rfc9964
 //
 // You can find the full list at https://www.iana.org/assignments/jose/jose.xhtml under "JSON Web Key Parameters".
 type JWKMarshal struct {
@@ -73,6 +74,8 @@ type JWKMarshal struct {
 	QI      string        `json:"qi,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.6
 	OTH     []OtherPrimes `json:"oth,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
 	K       string        `json:"k,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.4.1
+	PUB     string        `json:"pub,omitempty"`      // https://www.rfc-editor.org/rfc/rfc9964#section-3
+	PRIV    string        `json:"priv,omitempty"`     // https://www.rfc-editor.org/rfc/rfc9964#section-3
 }
 
 // JWKSMarshal is used to marshal or unmarshal a JSON Web Key Set.
@@ -178,7 +181,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			return JWKMarshal{}, fmt.Errorf("%w: %s private key should be %d bytes", ErrInvalidKey, CrvEd25519, ed25519.PrivateKeySize)
 		}
 		pub := key.Public().(ed25519.PublicKey)
-		m.ALG = AlgEdDSA
+		m.ALG = ed25519ALG(m.ALG)
 		m.CRV = CrvEd25519
 		m.X = base64.RawURLEncoding.EncodeToString(pub)
 		m.KTY = KtyOKP
@@ -189,7 +192,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		if len(key) != ed25519.PublicKeySize {
 			return JWKMarshal{}, fmt.Errorf("%w: %s public key should be %d bytes", ErrInvalidKey, CrvEd25519, ed25519.PublicKeySize)
 		}
-		m.ALG = AlgEdDSA
+		m.ALG = ed25519ALG(m.ALG)
 		m.CRV = CrvEd25519
 		m.X = base64.RawURLEncoding.EncodeToString(key)
 		m.KTY = KtyOKP
@@ -237,7 +240,13 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			return JWKMarshal{}, fmt.Errorf("%w: incorrect options to marshal symmetric key (oct)", ErrOptions)
 		}
 	default:
-		return JWKMarshal{}, fmt.Errorf("%w: %T", ErrUnsupportedKey, key)
+		ok, err := akpMarshal(&m, key, options.Marshal)
+		if err != nil {
+			return JWKMarshal{}, err
+		}
+		if !ok {
+			return JWKMarshal{}, fmt.Errorf("%w: %T", ErrUnsupportedKey, key)
+		}
 	}
 	haveX5C := len(options.X509.X5C) > 0
 	if haveX5C {
@@ -469,6 +478,16 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		} else {
 			key = &publicKey
 		}
+	case KtyAKP:
+		var err error
+		key, err = akpUnmarshal(marshal, options)
+		if err != nil {
+			return JWK{}, err
+		}
+		marshalCopy.PUB = marshal.PUB
+		if options.Private {
+			marshalCopy.PRIV = marshal.PRIV
+		}
 	case KtyOct:
 		if options.Private {
 			if marshal.K == "" {
@@ -649,6 +668,35 @@ func ecdhPublicMarshal(m *JWKMarshal, key *ecdh.PublicKey) error {
 	m.X = base64.RawURLEncoding.EncodeToString(pub[1 : 1+l])
 	m.Y = base64.RawURLEncoding.EncodeToString(pub[1+l:])
 	return nil
+}
+
+// ed25519ALG keeps Ed25519 when it is asked for and otherwise gives EdDSA, the default for compatibility with verifiers
+// that predate RFC 9864.
+func ed25519ALG(alg ALG) ALG {
+	if alg == AlgEd25519 {
+		return AlgEd25519
+	}
+	return AlgEdDSA
+}
+
+// keyALG returns the alg for a key whose type fixes it, or the given alg for any other key. An Ed25519 key takes EdDSA
+// or Ed25519, and an ML-DSA key takes the alg of its parameter set.
+func keyALG(key any, alg ALG) (ALG, error) {
+	switch key.(type) {
+	case ed25519.PrivateKey, ed25519.PublicKey:
+		if alg != "" && alg != AlgEdDSA && alg != AlgEd25519 {
+			return "", fmt.Errorf("%w: invalid ALG for Ed25519 key: %q", ErrOptions, alg)
+		}
+		return ed25519ALG(alg), nil
+	}
+	fixed, ok := mldsaALG(key)
+	if !ok || fixed == "" {
+		return alg, nil
+	}
+	if alg != "" && alg != fixed {
+		return "", fmt.Errorf("%w: invalid ALG for %s key: %q", ErrOptions, fixed, alg)
+	}
+	return fixed, nil
 }
 
 func bigIntToBase64RawURL(i *big.Int, l uint) string {
