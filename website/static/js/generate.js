@@ -2,9 +2,11 @@ const keyTypeRSA = 'RSA';
 const keyTypeECDSA = 'ECDSA';
 const keyTypeEd25519 = 'Ed25519';
 const keyTypeX25519 = 'X25519';
+const keyTypeMLDSA = 'ML-DSA';
 const keyTypeSymmetric = 'Symmetric';
 
 $(function () {
+  toolStart();
   let newGenButton = $('#new-gen-button');
   let newKeyType = $('input[name="new-key-type"]');
   let newKeyID = $('#new-key-id');
@@ -23,18 +25,11 @@ $(function () {
   let newECDSACurveChoice = $('input[name="new-ecdsa-curve"]');
   let newRSABits = $('#new-rsa-bits');
   let newECDSACurve = $('#new-ecdsa-curve');
-  let newGenCopyJWK = $('#new-gen-copy-jwk');
-  let newGenCopyPKCS8 = $('#new-gen-copy-pkcs8');
-  let newGenCopyPKIX = $('#new-gen-copy-pkix');
   let newGenResults = $('#new-gen-results');
-  let newGenJWKResult = $('#new-gen-jwk-result');
-  let newGenPKCS8Result = $('#new-gen-pkcs8-result');
-  let newGenPKIXResult = $('#new-gen-pkix-result');
-  let newGenPKCS8 = $('#new-gen-pkcs8');
-  let newGenPKIX = $('#new-gen-pkix');
   let newResultButton = $('#new-result-button');
   let newResultText = $('#new-result-text');
-  let newResultsList = $('#new-results-list');
+  let newKey = $('#new-key');
+  let newKeyThumbprintKID = $('#new-key-thumbprint-kid');
 
   let pemGenButton = $('#pem-gen-button');
   let pemInput = $('#pem-input');
@@ -49,50 +44,38 @@ $(function () {
   let pemKeyOpUnwrapKey = $('#pem-key-op-unwrap-key');
   let pemKeyOpDeriveKey = $('#pem-key-op-derive-key');
   let pemKeyOpDeriveBits = $('#pem-key-op-derive-bits');
-  let pemGenCopyJWK = $('#pem-gen-copy-jwk');
   let pemGenResults = $('#pem-gen-results');
-  let pemGenJWKResult = $('#pem-gen-jwk-result');
   let pemResultButton = $('#pem-result-button');
   let pemResultText = $('#pem-result-text');
-  let pemResultsList = $('#pem-results-list');
+  let pemKey = $('#pem-key');
+  let pemKeyThumbprintKID = $('#pem-key-thumbprint-kid');
   pemKeyID.val(crypto.randomUUID());
 
-  pemGenCopyJWK.on('click', function () {
-    navigator.clipboard.writeText(pemGenJWKResult.text());
-  });
-  newGenCopyJWK.on('click', function () {
-    navigator.clipboard.writeText(newGenJWKResult.text());
-  });
-  newGenCopyPKCS8.on('click', function () {
-    navigator.clipboard.writeText(newGenPKCS8Result.text());
-  });
-  newGenCopyPKIX.on('click', function () {
-    navigator.clipboard.writeText(newGenPKIXResult.text());
-  });
+  function thumbprintKIDChange(checkbox, kid) {
+    checkbox.on('change', function () {
+      let checked = checkbox.is(':checked');
+      kid.prop('disabled', checked);
+      kid.toggleClass('bg-gray-100 text-gray-400', checked);
+    });
+  }
+
+  thumbprintKIDChange(pemKeyThumbprintKID, pemKeyID);
+  thumbprintKIDChange(newKeyThumbprintKID, newKeyID);
 
   function pemGenCompete(jqXHR, status) {
     switch (jqXHR.status) {
       case 200:
         pemResultText.text('The PEM is valid. The JWK results are below.');
-        pemResultButton.removeClass('bg-red-600').addClass('bg-green-600');
-        pemResultButton.contents().filter(function () {
-          return this.nodeType === 3;
-        }).first().replaceWith('Valid');
-        pemResultButton.find('i').removeClass('fa-circle-xmark').addClass('fa-circle-check');
+        showResult(pemResultButton, true);
+        pemKey.empty().append(renderKey(jqXHR.responseJSON.data));
         unhide(pemGenResults);
-        unhide(pemResultsList);
-        pemGenJWKResult.text(jqXHR.responseJSON.data.jwk);
         break;
       default:
         let message = jqXHR.responseJSON?.data?.message;
         pemResultText.text(`The PEM generation failed. ${message}`);
-        pemResultButton.removeClass('bg-green-600').addClass('bg-red-600');
-        pemResultButton.contents().filter(function () {
-          return this.nodeType === 3;
-        }).first().replaceWith('Invalid');
+        showResult(pemResultButton, false);
+        pemKey.empty();
         unhide(pemGenResults);
-        hide(pemResultsList);
-        pemResultButton.find('i').removeClass('fa-circle-check').addClass('fa-circle-xmark');
     }
     scroll(pemGenResults);
   }
@@ -128,9 +111,10 @@ $(function () {
       keyops: keyOps,
       kid: pemKeyID.val(),
       pem: pemInput.val(),
+      thumbprintKID: pemKeyThumbprintKID.is(':checked'),
       use: pemKeyUse.val(),
     };
-    postReCAPTCHA('pemGen', pemGenCompete, data, pathAPIPemGen, reCAPTCHASiteKey);
+    callTool('pem', data, pemGenCompete, pemGenButton);
   });
 
   pemInput.on('input', function () {
@@ -150,37 +134,16 @@ $(function () {
     switch (jqXHR.status) {
       case 200:
         newResultText.text('The results from the new key generation.');
-        newResultButton.removeClass('bg-red-600').addClass('bg-green-600');
-        newResultButton.contents().filter(function () {
-          return this.nodeType === 3;
-        }).first().replaceWith('Valid');
-        newResultButton.find('i').removeClass('fa-circle-xmark').addClass('fa-circle-check');
+        showResult(newResultButton, true);
+        newKey.empty().append(renderKey(jqXHR.responseJSON.data));
         unhide(newGenResults);
-        unhide(newResultsList);
-        newGenJWKResult.text(jqXHR.responseJSON.data.jwk);
-        if (jqXHR.responseJSON.data.pkcs8) {
-          newGenPKCS8Result.text(jqXHR.responseJSON.data.pkcs8);
-          unhide(newGenPKCS8);
-        } else {
-          hide(newGenPKCS8);
-        }
-        if (jqXHR.responseJSON.data.pkix) {
-          newGenPKIXResult.text(jqXHR.responseJSON.data.pkix);
-          unhide(newGenPKIX);
-        } else {
-          hide(newGenPKIX);
-        }
         break;
       default:
         let message = jqXHR.responseJSON?.data?.message;
         newResultText.text(`Key generation failed. ${message}`);
-        newResultButton.removeClass('bg-green-600').addClass('bg-red-600');
-        newResultButton.contents().filter(function () {
-          return this.nodeType === 3;
-        }).first().replaceWith('Invalid');
+        showResult(newResultButton, false);
+        newKey.empty();
         unhide(newGenResults);
-        hide(newResultsList);
-        newResultButton.find('i').removeClass('fa-circle-check').addClass('fa-circle-xmark');
     }
     scroll(newGenResults);
   }
@@ -216,11 +179,12 @@ $(function () {
       keyops: keyOps,
       keyType: newKeyType.filter(':checked').val(),
       kid: newKeyID.val(),
+      thumbprintKID: newKeyThumbprintKID.is(':checked'),
       use: newUse.val(),
       rsaBits: parseInt(newRSABitsChoice.filter(':checked').val()),
       ecCurve: newECDSACurveChoice.filter(':checked').val(),
     };
-    postReCAPTCHA('newGen', newGenCompete, data, pathAPINewGen, reCAPTCHASiteKey);
+    callTool('generate', data, newGenCompete, newGenButton);
   });
 
   let rsaAlgs = [
@@ -244,6 +208,12 @@ $(function () {
   ];
   let ed25519Algs = [
     'EdDSA',
+    'Ed25519',
+  ];
+  let mldsaAlgs = [
+    'ML-DSA-44',
+    'ML-DSA-65',
+    'ML-DSA-87',
   ];
   let x25519Algs = [
     'ECDH-ES',
@@ -275,7 +245,7 @@ $(function () {
 
   const emptySelection = '<option value="" selected></option>';
   pemKeyAlg.append(emptySelection);
-  let pemAlgs = rsaAlgs.concat(ecdsaAlgs, ed25519Algs, x25519Algs);
+  let pemAlgs = rsaAlgs.concat(ecdsaAlgs, ed25519Algs, mldsaAlgs, x25519Algs);
   for (let i = 0; i < pemAlgs.length; i++) {
     let alg = pemAlgs[i];
     pemKeyAlg.append(`<option value="${alg}">${alg}</option>`);
@@ -303,6 +273,12 @@ $(function () {
         hide(newKeyAlgOptional);
         algs = ed25519Algs;
         break;
+      case keyTypeMLDSA:
+        hide(newECDSACurve);
+        hide(newRSABits);
+        hide(newKeyAlgOptional);
+        algs = mldsaAlgs;
+        break;
       case keyTypeX25519:
         hide(newECDSACurve);
         hide(newRSABits);
@@ -321,16 +297,17 @@ $(function () {
         break;
     }
     newKeyAlg.empty();
-    if (keyType === keyTypeEd25519) {
-      newKeyAlg.prop('disabled', true);
-      newKeyAlg.append('<option value="EdDSA" selected>EdDSA</option>');
-    } else {
-      newKeyAlg.prop('disabled', false);
+    let requiredAlg = {
+      [keyTypeEd25519]: 'EdDSA',
+      [keyTypeMLDSA]: 'ML-DSA-65',
+    }[keyType];
+    if (requiredAlg === undefined) {
       newKeyAlg.append(emptySelection);
-      for (let i = 0; i < algs.length; i++) {
-        let alg = algs[i];
-        newKeyAlg.append(`<option value="${alg}">${alg}</option>`);
-      }
+    }
+    for (let i = 0; i < algs.length; i++) {
+      let alg = algs[i];
+      let selected = alg === requiredAlg ? ' selected' : '';
+      newKeyAlg.append(`<option value="${alg}"${selected}>${alg}</option>`);
     }
     let selectionSignature = '<option value="sig">Signature</option>';
     let selectionEncryption = '<option value="enc">Encryption</option>';
@@ -341,6 +318,7 @@ $(function () {
         newUse.append(selectionSignature);
         break;
       case keyTypeEd25519:
+      case keyTypeMLDSA:
         newUse.empty();
         newUse.append(emptySelection);
         newUse.append(selectionSignature);

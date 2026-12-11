@@ -1,15 +1,15 @@
 $(function () {
+  toolStart();
   let jwkInspectButton = $('#jwk-inspect-button');
   let jwkInput = $('#jwk-input');
   let inspectResults = $('#inspect-results');
-  let jwkResult = $('#jwk-result');
-  let jwkResultText = $('#jwk-result-text');
-  let pkcs8Result = $('#pkcs8-result');
-  let pkcs8ResultText = $('#pkcs8-result-text');
-  let pkixResult = $('#pkix-result');
-  let pkixResultText = $('#pkix-result-text');
+  let inspectKeys = $('#inspect-keys');
+  let publicSet = $('#public-set');
+  let publicSetCopy = $('#public-set-copy');
+  let publicSetText = $('#public-set-text');
   let resultButton = $('#result-button');
   let resultText = $('#result-text');
+  let setWarning = $('#set-warning');
 
   jwkInput.on('input', function () {
     let jwk = jwkInput.val();
@@ -24,47 +24,56 @@ $(function () {
     }
   });
 
+  publicSetCopy.on('click', function () {
+    navigator.clipboard.writeText(publicSetText.text());
+  });
+
+  function showSet(data) {
+    let invalid = data.keys.filter(k => k.error).length;
+    let secret = data.keys.some(k => k.material === 'private' || k.material === 'secret');
+    let parts = [`${data.keys.length} ${data.keys.length === 1 ? 'key' : 'keys'}`, `${data.keys.length - invalid} valid`];
+    if (invalid) {
+      parts.push(`${invalid} invalid`);
+    }
+    resultText.text(`The JWK Set holds ${parts.join(' · ')}. The parsing results are below.`);
+    showResult(resultButton, invalid === 0);
+    setWarning.toggleClass('hidden', !secret);
+    if (data.publicSet) {
+      publicSetText.text(data.publicSet);
+      unhide(publicSet);
+    } else {
+      hide(publicSet);
+    }
+    data.keys.forEach(function (key, i) {
+      let el = renderSetKey(key, i);
+      if (i === 0) {
+        el.prop('open', true);
+      }
+      inspectKeys.append(el);
+    });
+  }
+
   function complete(jqXHR, status) {
+    inspectKeys.empty();
+    hide(publicSet);
+    hide(setWarning);
     switch (jqXHR.status) {
       case 200:
-        resultText.text('The JWK is valid. The parsing results are below.');
-        resultButton.removeClass('bg-red-600').addClass('bg-green-600');
-        resultButton.contents().filter(function () {
-          return this.nodeType === 3;
-        }).first().replaceWith('Valid');
-        resultButton.find('i').removeClass('fa-circle-xmark').addClass('fa-circle-check');
-        unhide(inspectResults);
-        unhide(jwkResult);
-        jwkResultText.text(jqXHR.responseJSON.data.jwk);
-        let pkcs8 = jqXHR.responseJSON.data.pkcs8;
-        if (pkcs8) {
-          pkcs8ResultText.text(pkcs8);
-          unhide(pkcs8Result);
+        let data = jqXHR.responseJSON.data;
+        if (data.set) {
+          showSet(data);
         } else {
-          hide(pkcs8Result);
+          resultText.text('The JWK is valid. The parsing results are below.');
+          showResult(resultButton, true);
+          inspectKeys.append(renderKey(data.keys[0]));
         }
-        let pkix = jqXHR.responseJSON.data.pkix;
-        if (pkix) {
-          pkixResultText.text(pkix);
-          unhide(pkixResult);
-        } else {
-          hide(pkixResult);
-        }
-        scroll(inspectResults);
         break;
       default:
         let message = jqXHR.responseJSON?.data?.message;
-        resultText.text(`The JWK is invalid. ${message}`);
-        resultButton.removeClass('bg-green-600').addClass('bg-red-600');
-        resultButton.contents().filter(function () {
-          return this.nodeType === 3;
-        }).first().replaceWith('Invalid');
-        resultButton.find('i').removeClass('fa-circle-check').addClass('fa-circle-xmark');
-        unhide(inspectResults);
-        hide(jwkResult);
-        hide(pkcs8Result);
-        hide(pkixResult);
+        resultText.text(`The input is invalid. ${message}`);
+        showResult(resultButton, false);
     }
+    unhide(inspectResults);
     scroll(inspectResults);
   }
 
@@ -72,6 +81,6 @@ $(function () {
     let data = {
       jwk: jwkInput.val(),
     };
-    postReCAPTCHA('inspect', complete, data, pathAPIInspect, reCAPTCHASiteKey);
+    callTool('inspect', data, complete, jwkInspectButton);
   });
 });

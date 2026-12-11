@@ -2,70 +2,100 @@ package main
 
 import (
 	"context"
-	"log"
+	"errors"
+	"flag"
+	"io/fs"
+	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
+	"path"
+	"strings"
+	"syscall"
 	"time"
-
-	jsc "github.com/MicahParks/jwkset/website"
-	"github.com/MicahParks/jwkset/website/handle/api"
-	"github.com/MicahParks/jwkset/website/handle/template"
-	hh "github.com/MicahParks/jwkset/website/internal/httphandle"
-	hhconst "github.com/MicahParks/jwkset/website/internal/httphandle/constant"
-	"github.com/MicahParks/jwkset/website/internal/httphandle/middleware"
-	"github.com/MicahParks/jwkset/website/server"
 )
 
-func main() {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+const (
+	cacheHashed = "public, max-age=31536000, immutable"
+	cacheOther  = "public, max-age=0, must-revalidate"
+)
 
-	setupArgs := hh.SetupArgs{
-		Static:    jsc.Static,
-		Templates: jsc.Templates,
-	}
-	conf, err := hh.Setup[jsc.Config](setupArgs)
-	if err != nil {
-		log.Fatalf(hhconst.LogFmt, "Failed to setup.", err)
-	}
-	l := conf.Logger
+type handler struct {
+	fsys fs.FS
+}
 
-	srv := server.NewServer(conf.Conf, l)
-
-	apiHandlers := []hh.API[server.Server]{
-		&api.Inspect{},
-		&api.NewGen{},
-		&api.PemGen{},
-	}
-	templateHandlers := []hh.Template[server.Server]{
-		&template.Index{},
-		&template.Generate{},
-		&template.Inspect{},
-	}
-	attachArgs := hh.AttachArgs[server.Server]{
-		API:            apiHandlers,
-		Files:          conf.Files,
-		MiddlewareOpts: middleware.GlobalDefaults,
-		Template:       templateHandlers,
-		Templater:      conf.Templater,
-	}
-
-	mux := http.NewServeMux()
-	err = hh.Attach(attachArgs, srv, mux)
-	if err != nil {
-		l.ErrorContext(ctx, "Failed to attach handlers.",
-			hhconst.LogErr, err,
-		)
+func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed.", http.StatusMethodNotAllowed)
 		return
 	}
-
-	l.InfoContext(ctx, "Starting server.",
-		"devClick", "http://localhost:8080",
-	)
-	serveArgs := hh.ServeArgs{
-		Logger:          l.With("httphandle", true),
-		Port:            8080,
-		ShutdownFunc:    srv.Shutdown,
-		ShutdownTimeout: 5 * time.Second,
+	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	switch {
+	case name == "":
+		name = "index.html"
+	case path.Ext(name) == "":
+		name += ".html"
 	}
-	hh.Serve(serveArgs, mux)
+	info, err := fs.Stat(h.fsys, name)
+	if err != nil || info.IsDir() {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "Not found.", http.StatusNotFound)
+		return
+	}
+	if strings.HasPrefix(name, "wasm/") {
+		w.Header().Set("Cache-Control", cacheHashed)
+	} else {
+		w.Header().Set("Cache-Control", cacheOther)
+	}
+	http.ServeFileFS(w, r, h.fsys, name)
+}
+
+func main() {
+	l := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	addr := flag.String("addr", ":8080", "the address to listen on")
+	dir := flag.String("dir", "dist", "the directory cmd/build wrote")
+	flag.Parse()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	_, err := os.Stat(path.Join(*dir, "index.html"))
+	if err != nil {
+		l.ErrorContext(ctx, "Failed to find the site. Run cmd/build first.",
+			"error", err,
+		)
+		os.Exit(1)
+	}
+
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           handler{fsys: os.DirFS(*dir)},
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := srv.Shutdown(shutdownCtx)
+		if err != nil {
+			l.ErrorContext(shutdownCtx, "Failed to shut down the server.",
+				"error", err,
+			)
+		}
+	}()
+	l.InfoContext(ctx, "Serving the site.",
+		"addr", *addr,
+		"dir", *dir,
+	)
+	err = srv.ListenAndServe()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		l.ErrorContext(ctx, "Failed to serve.",
+			"error", err,
+		)
+		os.Exit(1)
+	}
+	<-done
 }

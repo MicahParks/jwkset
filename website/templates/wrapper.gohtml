@@ -1,4 +1,4 @@
-{{- /*gotype: github.com/MicahParks/jwkset/website/server.WrapperData*/ -}}
+{{- /*gotype: github.com/MicahParks/jwkset/website/cmd/build.page*/ -}}
 <!doctype html>
 <html class="h-full" lang="en">
 <head>
@@ -6,9 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <script defer src="https://code.jquery.com/jquery-3.7.1.min.js"
           integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
-    {{- if .ReCAPTCHASiteKey}}
-      <script defer src="https://www.google.com/recaptcha/api.js?render={{.ReCAPTCHASiteKey}}"></script>
-    {{- end}}
   <script defer src="/js/wrapper.js"></script>
   <title>{{.Title}}</title>
   <link rel="stylesheet" href="/css/tailwind.min.css"/>
@@ -24,14 +21,14 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
     {{- /*Favicon*/}}
   <meta name="description" content="{{.Description}}"/>
-    {{- if .Result.HeaderAdd}}
-        {{.Result.HeaderAdd}}
+    {{- if .Build}}
+  <meta name="build" content="{{.Build}}"/>
+    {{- end}}
+    {{- if .HeaderAdd}}
+        {{.HeaderAdd}}
     {{- end}}
   <script>
-    const reCAPTCHASiteKey = '{{.ReCAPTCHASiteKey}}';
-    const pathAPIInspect = '{{.Path.APIInspect}}';
-    const pathAPINewGen = '{{.Path.APINewGen}}';
-    const pathAPIPemGen = '{{.Path.APIPemGen}}';
+    const wasmURL = '{{.WASM}}';
   </script>
 </head>
 <body class="h-full bg-gray-100">
@@ -86,7 +83,7 @@
   <div class="mx-auto max-w-6xl">
     <div class="bg-white shadow sm:rounded-lg my-4 sm:my-8">
       <div class="px-4 py-5 sm:p-6">
-          {{.Result.InnerHTML}}
+          {{.InnerHTML}}
       </div>
     </div>
   </div>

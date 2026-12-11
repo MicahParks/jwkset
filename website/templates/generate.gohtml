@@ -1,13 +1,13 @@
 {{- define "generate.gohtml.header" -}}
   <script defer src="/js/generate.js"></script>
 {{- end -}}
-{{- /*gotype: github.com/MicahParks/jwkset/website/handle/template.GenerateData*/ -}}
+{{- /*gotype: github.com/MicahParks/jwkset/website/cmd/build.page*/ -}}
 
 {{- /*Header*/}}
 <div class="bg-white py-8">
   <div class="mx-auto max-w-7xl px-6 lg:px-8">
     <div class="mx-auto max-w-4xl lg:mx-0">
-      <a href="{{.WrapperData.Link.GitHub}}"
+      <a href="{{.Link.GitHub}}"
          class="text-base font-semibold leading-7 text-indigo-600">
         Open source self-host instructions here
       </a>
@@ -35,7 +35,7 @@
           <p class="mt-1 text-sm text-gray-700">
             Generate a JWK given a PEM encoded key or certificate.
             <br/>
-            Do not upload a private key unless this website is self-hosted.
+            The key is read in this browser and never leaves it.
           </p>
         </div>
         <div>
@@ -68,6 +68,13 @@ MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBtW2F+MPtPcN+t5YtYcq8dluVBimcJ3cwTT/Hqrls0iHz
               <input type="text" name="pem-key-id" id="pem-key-id"
                      class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
                      value="">
+            </div>
+            <div class="mt-2 flex items-center gap-x-2">
+              <input id="pem-key-thumbprint-kid" name="pem-key-thumbprint-kid" type="checkbox"
+                     class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600">
+              <label for="pem-key-thumbprint-kid" class="select-none text-sm text-gray-700">
+                Use the key's thumbprint as its key ID
+              </label>
             </div>
           </div>
           <div class="py-3">
@@ -214,32 +221,7 @@ MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBtW2F+MPtPcN+t5YtYcq8dluVBimcJ3cwTT/Hqrls0iHz
           <i class="fa-solid fa-circle-check fa-lg"></i>
         </div>
       </div>
-      <ul id="pem-results-list" role="list" class="mt-4 grid grid-cols-1 gap-6 sm:grid-cols-2">
-        <li class="col-span-1 divide-y divide-gray-200 rounded-lg bg-white shadow">
-          <div class="flex w-full items-center justify-between space-x-6 p-6">
-            <div class="flex-1">
-              <div class="flex items-center space-x-3">
-                <h3 class="text-lg font-medium text-gray-900">
-                  JSON Web Key
-                </h3>
-                  {{/*                <span class="inline-flex flex-shrink-0 items-center rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">Admin</span>*/}}
-              </div>
-              <p class="mt-1 text-sm text-gray-500">
-                The given key encoded in to JWK format.
-              </p>
-            </div>
-            <button id="pem-gen-copy-jwk" type="button"
-                    class="inline-flex items-center gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
-              Copy
-              <i class="fa-solid fa-copy fa-lg"></i>
-            </button>
-          </div>
-          <div>
-              <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
-                        class="language-json text-sm text-white block" id="pem-gen-jwk-result"></code></pre>
-          </div>
-        </li>
-      </ul>
+      <div id="pem-key"></div>
     </div>
   </div>
     {{- /*Use existing PEM encoded key or certificate*/}}
@@ -253,9 +235,9 @@ MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBtW2F+MPtPcN+t5YtYcq8dluVBimcJ3cwTT/Hqrls0iHz
             Generate a new key
           </h2>
           <p class="mt-1 text-sm text-gray-700">
-            Generate a new key given and receive the JWK, PKIX public key, and PKCS #8 private key.
+            Generate a new key and receive the JWK, PKIX public key, and PKCS #8 private key.
             <br/>
-            Only trust the private key if you are self-hosting this website.
+            The key is generated in this browser and never leaves it.
           </p>
         </div>
         <div>
@@ -321,6 +303,21 @@ MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBtW2F+MPtPcN+t5YtYcq8dluVBimcJ3cwTT/Hqrls0iHz
                          type="radio" class="h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-600">
                 </div>
               </label>
+              <label for="new-key-type-mldsa" class="relative flex items-start pb-2 pt-1.5 cursor-pointer">
+                <div class="min-w-0 flex-1 text-sm leading-6">
+                  <div class="font-medium text-gray-900">
+                    ML-DSA
+                  </div>
+                  <p id="new-key-type-mldsa-description" class="text-gray-500">
+                    Signing (post-quantum)
+                  </p>
+                </div>
+                <div class="ml-3 flex h-6 items-center">
+                  <input id="new-key-type-mldsa" aria-describedby="new-key-type-mldsa-description"
+                         name="new-key-type" value="ML-DSA"
+                         type="radio" class="h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-600">
+                </div>
+              </label>
               <label for="new-key-type-x25519" class="relative flex items-start pb-2 pt-1.5 cursor-pointer">
                 <div class="min-w-0 flex-1 text-sm leading-6">
                   <div class="font-medium text-gray-900">
@@ -363,6 +360,13 @@ MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBtW2F+MPtPcN+t5YtYcq8dluVBimcJ3cwTT/Hqrls0iHz
               <input type="text" name="new-key-id" id="new-key-id"
                      class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
                      value="">
+            </div>
+            <div class="mt-2 flex items-center gap-x-2">
+              <input id="new-key-thumbprint-kid" name="new-key-thumbprint-kid" type="checkbox"
+                     class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600">
+              <label for="new-key-thumbprint-kid" class="select-none text-sm text-gray-700">
+                Use the key's thumbprint as its key ID
+              </label>
             </div>
           </div>
           <div class="py-3">
@@ -566,81 +570,9 @@ MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBtW2F+MPtPcN+t5YtYcq8dluVBimcJ3cwTT/Hqrls0iHz
           <i class="fa-solid fa-circle-check fa-lg"></i>
         </div>
       </div>
-      <ul id="new-results-list" role="list" class="mt-4 grid grid-cols-1 gap-6 sm:grid-cols-2">
-        <li class="col-span-1 divide-y divide-gray-200 rounded-lg bg-white shadow">
-          <div class="flex w-full items-center justify-between space-x-6 p-6">
-            <div class="flex-1">
-              <div class="flex items-center space-x-3">
-                <h3 class="text-lg font-medium text-gray-900">
-                  JSON Web Key
-                </h3>
-                  {{/*                <span class="inline-flex flex-shrink-0 items-center rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">Admin</span>*/}}
-              </div>
-              <p class="mt-1 text-sm text-gray-500">
-                The given key encoded in to JWK format.
-              </p>
-            </div>
-            <button id="new-gen-copy-jwk" type="button"
-                    class="inline-flex items-center gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
-              Copy
-              <i class="fa-solid fa-copy fa-lg"></i>
-            </button>
-          </div>
-          <div>
-              <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
-                        class="language-json text-sm text-white block" id="new-gen-jwk-result"></code></pre>
-          </div>
-        </li>
-        <li id="new-gen-pkix" class="col-span-2 sm:col-span-1 divide-y divide-gray-200 rounded-lg bg-white shadow">
-          <div class="flex w-full items-center justify-between space-x-6 p-6">
-            <div class="flex-1">
-              <div class="flex items-center space-x-3">
-                <h3 class="text-lg font-medium text-gray-900">
-                  PKIX (Public Key)
-                </h3>
-                  {{/*                <span class="inline-flex flex-shrink-0 items-center rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">Admin</span>*/}}
-              </div>
-              <p class="mt-1 text-sm text-gray-500">
-                The generated public key in PKIX, ASN.1 DER, PEM encoding.
-              </p>
-            </div>
-            <button id="new-gen-copy-pkix" type="button"
-                    class="inline-flex items-center gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
-              Copy
-              <i class="fa-solid fa-copy fa-lg"></i>
-            </button>
-          </div>
-          <div>
-              <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
-                        class="language-json text-sm text-white block" id="new-gen-pkix-result"></code></pre>
-          </div>
-        </li>
-        <li id="new-gen-pkcs8" class="col-span-2 divide-y divide-gray-200 rounded-lg bg-white shadow">
-          <div class="flex w-full items-center justify-between space-x-6 p-6">
-            <div class="flex-1">
-              <div class="flex items-center space-x-3">
-                <h3 class="text-lg font-medium text-gray-900">
-                  PKCS #8 (Private Key)
-                </h3>
-                  {{/*                <span class="inline-flex flex-shrink-0 items-center rounded-full bg-green-50 px-1.5 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">Admin</span>*/}}
-              </div>
-              <p class="mt-1 text-sm text-gray-500">
-                The generated private key in PKCS #8, ASN.1 DER, PEM encoding.
-              </p>
-            </div>
-            <button id="new-gen-copy-pkcs8" type="button"
-                    class="inline-flex items-center gap-x-2 rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
-              Copy
-              <i class="fa-solid fa-copy fa-lg"></i>
-            </button>
-          </div>
-          <div>
-              <pre class="bg-gray-700 rounded-lg overflow-x-auto m-4 p-4 shadow-lg"><code
-                        class="language-json text-sm text-white block" id="new-gen-pkcs8-result"></code></pre>
-          </div>
-        </li>
-      </ul>
+      <div id="new-key"></div>
     </div>
   </div>
     {{- /*Generate a new key*/}}
 </div>
+{{template "key.gohtml"}}
