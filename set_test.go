@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -161,4 +162,192 @@ func newSetTestJWK(t *testing.T, key []byte, kid string) JWK {
 		t.Fatalf("Failed to create JWK. %s", err)
 	}
 	return jwk
+}
+
+func TestSetZeroValue(t *testing.T) {
+	var set Set
+	_, err := set.KeyRead(context.Background(), "")
+	if !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("An empty set should not find a key. %v", err)
+	}
+	keys, err := set.KeyReadAll(context.Background())
+	if err != nil || len(keys) != 0 {
+		t.Fatalf("An empty set should have no keys. %v", err)
+	}
+	if removed := set.KeyDelete(""); removed != 0 {
+		t.Fatalf("Deleting from an empty set should remove nothing, removed %d.", removed)
+	}
+	for name, marshal := range map[string]func() (json.RawMessage, error){"JSON": set.JSON, "JSONPublic": set.JSONPublic, "JSONPrivate": set.JSONPrivate} {
+		raw, err := marshal()
+		if err != nil || string(raw) != `{"keys":[]}` {
+			t.Fatalf("%s of an empty set should be an empty keys array, got %s. %v", name, raw, err)
+		}
+	}
+}
+
+func TestSetNewSetCopies(t *testing.T) {
+	given := []JWK{newSetTestJWK(t, []byte("first"), "first")}
+	set := NewSet(given...)
+	given[0] = newSetTestJWK(t, []byte("changed"), "changed")
+	keys, _ := set.KeyReadAll(context.Background())
+	if keys[0].Marshal().KID != "first" {
+		t.Fatal("NewSet should hold its own copy of the given keys.")
+	}
+}
+
+func TestSetKeyReadOrder(t *testing.T) {
+	set := NewSet()
+	set.KeyAppend(newSetTestJWK(t, []byte("a"), "kid"), newSetTestJWK(t, []byte("b"), "other"))
+	set.KeyAppend(newSetTestJWK(t, []byte("c"), "kid"))
+	set.KeyDelete("other")
+	set.KeyAppend(newSetTestJWK(t, []byte("d"), "kid"))
+	keys, err := set.KeyRead(context.Background(), "kid")
+	if err != nil {
+		t.Fatalf("Failed to read keys. %s", err)
+	}
+	var got []string
+	for _, key := range keys {
+		got = append(got, string(key.Key().([]byte)))
+	}
+	if strings.Join(got, "") != "acd" {
+		t.Fatalf("Keys should be in the order added, got %v.", got)
+	}
+
+	// The keys returned are the caller's to change.
+	keys[0] = JWK{}
+	again, _ := set.KeyRead(context.Background(), "kid")
+	if again[0].Marshal().KID != "kid" {
+		t.Fatal("KeyRead should return a copy.")
+	}
+}
+
+func TestSetJSONContents(t *testing.T) {
+	private := JWKMarshalOptions{Private: true}
+	rsaKey := newJWK(t, makeRSA(t), JWKOptions{Marshal: private, Metadata: JWKMetadataOptions{KID: "rsa"}})
+	ecKey := newJWK(t, makeECDSAP256(t), JWKOptions{Marshal: private, Metadata: JWKMetadataOptions{KID: "ec"}})
+	edPublic := newJWK(t, makeEdDSA(t).Public(), JWKOptions{Metadata: JWKMetadataOptions{KID: "ed"}})
+	edPrivateKey := newJWK(t, makeEdDSA(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "ed-private-built-public"}})
+	oct := newSetTestJWK(t, []byte("secret"), "oct")
+	set := NewSet(rsaKey, ecKey, edPublic, edPrivateKey, oct)
+
+	privateMembers := []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"}
+	testCases := map[string]struct {
+		marshal func() (json.RawMessage, error)
+		kids    []string
+		private map[string]bool
+	}{
+		"JSON": {
+			marshal: set.JSON,
+			kids:    []string{"rsa", "ec", "ed", "ed-private-built-public", "oct"},
+			private: map[string]bool{"rsa": true, "ec": true, "oct": true},
+		},
+		"JSONPublic": {
+			marshal: set.JSONPublic,
+			kids:    []string{"rsa", "ec", "ed", "ed-private-built-public"},
+		},
+		"JSONPrivate": {
+			marshal: set.JSONPrivate,
+			kids:    []string{"rsa", "ec", "ed", "ed-private-built-public", "oct"},
+			private: map[string]bool{"rsa": true, "ec": true, "ed-private-built-public": true, "oct": true},
+		},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			raw, err := tc.marshal()
+			if err != nil {
+				t.Fatalf("Failed to marshal. %s", err)
+			}
+			var jwks struct {
+				Keys []map[string]any `json:"keys"`
+			}
+			err = json.Unmarshal(raw, &jwks)
+			if err != nil {
+				t.Fatalf("Failed to unmarshal. %s", err)
+			}
+			if len(jwks.Keys) != len(tc.kids) {
+				t.Fatalf("Expected %d keys, got %d: %s", len(tc.kids), len(jwks.Keys), raw)
+			}
+			for i, key := range jwks.Keys {
+				kid := key["kid"].(string)
+				if kid != tc.kids[i] {
+					t.Fatalf("Key %d should be %q, got %q.", i, tc.kids[i], kid)
+				}
+				hasPrivate := false
+				for _, member := range privateMembers {
+					if _, ok := key[member]; ok {
+						hasPrivate = true
+					}
+				}
+				if hasPrivate != tc.private[kid] {
+					t.Fatalf("Key %q should have private members: %t.", kid, tc.private[kid])
+				}
+			}
+
+			// What was written reads back.
+			var parsed JWKSMarshal
+			err = json.Unmarshal(raw, &parsed)
+			if err != nil {
+				t.Fatalf("Failed to unmarshal. %s", err)
+			}
+			loaded, err := parsed.ToSet(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+			if err != nil {
+				t.Fatalf("Failed to read the JWK Set written. %s", err)
+			}
+			keys, _ := loaded.KeyReadAll(context.Background())
+			if len(keys) != len(tc.kids) {
+				t.Fatalf("Expected %d keys read back, got %d.", len(tc.kids), len(keys))
+			}
+		})
+	}
+}
+
+func TestSetMarshalInvalidKey(t *testing.T) {
+	set := NewSet(newSetTestJWK(t, []byte("secret"), "oct"), JWK{})
+	_, err := set.JSONPublic()
+	if !errors.Is(err, ErrUnsupportedKey) {
+		t.Fatalf("Writing a zero JWK should fail with ErrUnsupportedKey. %v", err)
+	}
+	_, err = set.MarshalWithOptions(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+	if !errors.Is(err, ErrUnsupportedKey) {
+		t.Fatalf("Writing a zero JWK should fail with ErrUnsupportedKey. %v", err)
+	}
+}
+
+func TestSetKeyReader(t *testing.T) {
+	read := func(r KeyReader) int {
+		keys, err := r.KeyRead(context.Background(), "kid")
+		if err != nil {
+			t.Fatalf("Failed to read through KeyReader. %s", err)
+		}
+		return len(keys)
+	}
+	if n := read(NewSet(newSetTestJWK(t, []byte("a"), "kid"), newSetTestJWK(t, []byte("b"), "kid"))); n != 2 {
+		t.Fatalf("Expected 2 keys, got %d.", n)
+	}
+}
+
+func TestSetConcurrentAll(t *testing.T) {
+	set := NewSet()
+	keys := []JWK{newSetTestJWK(t, []byte("a"), "a"), newSetTestJWK(t, []byte("b"), "b")}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			for range 50 {
+				switch i % 4 {
+				case 0:
+					set.KeyReplaceAll(keys)
+				case 1:
+					set.KeyAppend(keys...)
+					set.KeyDelete("a")
+				case 2:
+					_, _ = set.KeyReadAll(context.Background())
+					_ = set.Marshal()
+				case 3:
+					_, _ = set.JSON()
+					_, _ = set.MarshalWithOptions(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

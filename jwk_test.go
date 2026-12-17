@@ -1262,3 +1262,133 @@ func TestSkippedKeyReasons(t *testing.T) {
 		}
 	}
 }
+
+// TestJWK_Validate_Tampered changes one member of a valid JWK at a time, as a JWK built by hand inside this package
+// could, and checks that Validate notices.
+func TestJWK_Validate_Tampered(t *testing.T) {
+	private := JWKOptions{Marshal: JWKMarshalOptions{Private: true}}
+	cert := selfSignedCertificate(t, makeECDSAP256(t))
+	jwks := map[string]JWK{
+		"EC":     newJWK(t, makeECDSAP256(t), private),
+		"ECX5C":  newJWK(t, makeECDSAP256(t), JWKOptions{X509: JWKX509Options{X5C: []*x509.Certificate{cert}}}),
+		"Ed":     newJWK(t, makeEdDSA(t), private),
+		"Oct":    newSetTestJWK(t, []byte("secret"), "oct"),
+		"RSA":    newJWK(t, makeRSA(t), private),
+		"X5U":    newJWK(t, makeEdDSA(t), JWKOptions{X509: JWKX509Options{X5U: "https://example.com/cert"}}),
+		"X25519": newJWK(t, makeECDHX25519Private(t), private),
+	}
+	other := base64.RawURLEncoding.EncodeToString([]byte{1, 2, 3})
+	testCases := map[string]struct {
+		jwk    string
+		tamper func(j *JWK)
+	}{
+		"ECCrv":      {jwk: "EC", tamper: func(j *JWK) { j.marshal.CRV = CrvP384 }},
+		"ECD":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.D = other }},
+		"ECX":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.X = other }},
+		"ECY":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.Y = other }},
+		"EdD":        {jwk: "Ed", tamper: func(j *JWK) { j.marshal.D = other }},
+		"EdX":        {jwk: "Ed", tamper: func(j *JWK) { j.marshal.X = other }},
+		"Kty":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.KTY = KtyRSA }},
+		"KtyUnknown": {jwk: "EC", tamper: func(j *JWK) { j.marshal.KTY = "custom" }},
+		"MetaALG":    {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.ALG = AlgES256 }},
+		"MetaKID":    {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.KID = "other" }},
+		"MetaKeyOps": {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.KEYOPS = []KeyOp{KeyOpSign} }},
+		"MetaUse":    {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.USE = UseSig }},
+		"OctK":       {jwk: "Oct", tamper: func(j *JWK) { j.marshal.K = other }},
+		"RSAD":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.D = other }},
+		"RSADP":      {jwk: "RSA", tamper: func(j *JWK) { j.marshal.DP = other }},
+		"RSADQ":      {jwk: "RSA", tamper: func(j *JWK) { j.marshal.DQ = other }},
+		"RSAE":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.E = other }},
+		"RSAN":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.N = other }},
+		"RSAOthD":    {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = slices.Clone(j.marshal.OTH); j.marshal.OTH[0].D = other }},
+		"RSAOthLen":  {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = j.marshal.OTH[:1] }},
+		"RSAOthR":    {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = slices.Clone(j.marshal.OTH); j.marshal.OTH[1].R = other }},
+		"RSAOthT":    {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = slices.Clone(j.marshal.OTH); j.marshal.OTH[2].T = other }},
+		"RSAP":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.P = other }},
+		"RSAQ":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.Q = other }},
+		"RSAQI":      {jwk: "RSA", tamper: func(j *JWK) { j.marshal.QI = other }},
+		"X25519D":    {jwk: "X25519", tamper: func(j *JWK) { j.marshal.D = other }},
+		"X25519X":    {jwk: "X25519", tamper: func(j *JWK) { j.marshal.X = other }},
+		"X5T":        {jwk: "ECX5C", tamper: func(j *JWK) { j.marshal.X5T = other }},
+		"X5TS256":    {jwk: "ECX5C", tamper: func(j *JWK) { j.marshal.X5TS256 = other }},
+		"X5U":        {jwk: "X5U", tamper: func(j *JWK) { j.marshal.X5U = "https://example.com/other" }},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			j := jwks[tc.jwk]
+			if err := j.Validate(); err != nil {
+				t.Fatalf("The JWK should be valid before it is changed. %s", err)
+			}
+			tc.tamper(&j)
+			err := j.Validate()
+			if !errors.Is(err, ErrJWKValidation) {
+				t.Fatalf("Should get ErrJWKValidation. %v", err)
+			}
+			j.options.Validate.SkipAll = true
+			if err = j.Validate(); err != nil {
+				t.Fatalf("SkipAll should skip validation. %s", err)
+			}
+		})
+	}
+}
+
+func TestJWK_Validate_X509Time(t *testing.T) {
+	key := makeECDSAP256(t)
+	certificate := func(notBefore, notAfter time.Time) *x509.Certificate {
+		template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: notBefore, NotAfter: notAfter}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+		if err != nil {
+			t.Fatalf("Failed to create certificate. %s", err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatalf("Failed to parse certificate. %s", err)
+		}
+		return cert
+	}
+	now := time.Now()
+	testCases := map[string]struct {
+		cert *x509.Certificate
+		err  bool
+	}{
+		"Valid":       {cert: certificate(now.Add(-time.Hour), now.Add(time.Hour))},
+		"Expired":     {cert: certificate(now.Add(-2*time.Hour), now.Add(-time.Hour)), err: true},
+		"NotYetValid": {cert: certificate(now.Add(time.Hour), now.Add(2*time.Hour)), err: true},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			options := JWKOptions{X509: JWKX509Options{X5C: []*x509.Certificate{tc.cert}}}
+			_, err := NewJWKFromKey(key, options)
+			if err != nil {
+				t.Fatalf("The time should not be checked by default. %s", err)
+			}
+			options.Validate.CheckX509ValidTime = true
+			_, err = NewJWKFromKey(key, options)
+			if tc.err != errors.Is(err, ErrJWKValidation) || (!tc.err && err != nil) {
+				t.Fatalf("Expected an error: %t. %v", tc.err, err)
+			}
+			_, err = NewJWKFromX5C(options)
+			if tc.err != errors.Is(err, ErrJWKValidation) || (!tc.err && err != nil) {
+				t.Fatalf("Expected an error from NewJWKFromX5C: %t. %v", tc.err, err)
+			}
+		})
+	}
+}
+
+func TestNewJWKFromX5CInvalid(t *testing.T) {
+	_, err := NewJWKFromX5C(JWKOptions{})
+	if !errors.Is(err, ErrOptions) {
+		t.Fatalf("Should get ErrOptions without certificates. %v", err)
+	}
+	_, err = NewJWKFromX5C(JWKOptions{X509: JWKX509Options{X5C: []*x509.Certificate{{PublicKey: "not a key"}}}})
+	if !errors.Is(err, ErrUnsupportedKey) {
+		t.Fatalf("Should get ErrUnsupportedKey for an unsupported certificate key. %v", err)
+	}
+	_, err = NewJWKFromX5C(JWKOptions{
+		Metadata: JWKMetadataOptions{KEYOPS: []KeyOp{KeyOpSign, KeyOpSign}},
+		X509:     JWKX509Options{X5C: []*x509.Certificate{selfSignedCertificate(t, makeEdDSA(t))}},
+	})
+	if !errors.Is(err, ErrJWKValidation) {
+		t.Fatalf("Should get ErrJWKValidation for invalid metadata. %v", err)
+	}
+}

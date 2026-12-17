@@ -519,3 +519,18 @@ dScNUoz3aCEmxpOgPWFEYPtdN7QVg75CQ68PYjueNyyJR4nfovuIcGOmENV+FuDz
 8OvJojkV57e01tT6HN44BhWwhWRplg==
 -----END PUBLIC KEY-----`
 )
+
+func TestLoadCertificateInvalid(t *testing.T) {
+	_, err := LoadCertificate([]byte("not DER"))
+	if err == nil {
+		t.Fatal("Should fail to load bytes that are not a certificate.")
+	}
+	_, err = LoadCertificates([]byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"))
+	if err == nil {
+		t.Fatal("Should fail to load a PEM block that is not a certificate.")
+	}
+	certs, err := LoadCertificates(nil)
+	if err != nil || len(certs) != 0 {
+		t.Fatalf("No PEM should load no certificates. %v", err)
+	}
+}

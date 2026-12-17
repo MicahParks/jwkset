@@ -278,6 +278,9 @@ func (j JWK) Validate() error {
 			return fmt.Errorf("%w: X5TS256 in marshal does not match X5TS256 in marshalled", errors.Join(ErrJWKValidation, err))
 		}
 	}
+	if j.marshal.KTY != marshalled.KTY {
+		return fmt.Errorf("%w: KTY in marshal does not match KTY in marshalled", ErrJWKValidation)
+	}
 	if j.marshal.CRV != marshalled.CRV {
 		return fmt.Errorf("%w: CRV in marshal does not match CRV in marshalled", ErrJWKValidation)
 	}
@@ -332,6 +335,10 @@ func (j JWK) Validate() error {
 		err = cmpBase64Int(j.marshal.DQ, marshalled.DQ, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: DQ in marshal does not match DQ in marshalled", errors.Join(ErrJWKValidation, err))
+		}
+		err = cmpBase64Int(j.marshal.QI, marshalled.QI, j.options.Validate.StrictPadding)
+		if err != nil {
+			return fmt.Errorf("%w: QI in marshal does not match QI in marshalled", errors.Join(ErrJWKValidation, err))
 		}
 		if len(j.marshal.OTH) != len(marshalled.OTH) {
 			return fmt.Errorf("%w: OTH in marshal does not match OTH in marshalled", ErrJWKValidation)
