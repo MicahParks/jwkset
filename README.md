@@ -31,7 +31,7 @@ for a list of supported cryptographic key types.
 
 Visit [https://jwkset.com](https://jwkset.com) to use the web interface for this project. You can self-host this website
 by following the instructions in the `README.md` in
-the [website](https://github.com/MicahParks/jwkset/tree/master/website) directory.
+the [website](https://github.com/MicahParks/jwkset/tree/main/website) directory.
 
 ## Command line
 
