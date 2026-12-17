@@ -284,7 +284,7 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		}
 		public, err := base64urlTrailingPadding(marshal.X)
 		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "x": %w`, KtyOKP, err)
+			return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "x": %w`, ErrKeyUnmarshalParameter, KtyOKP, err)
 		}
 		marshalCopy.CRV = marshal.CRV
 		marshalCopy.X = marshal.X
@@ -292,7 +292,7 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		if options.Private && marshal.D != "" {
 			private, err = base64urlTrailingPadding(marshal.D)
 			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "d": %w`, KtyOKP, err)
+				return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "d": %w`, ErrKeyUnmarshalParameter, KtyOKP, err)
 			}
 		}
 		switch marshal.CRV {
@@ -335,7 +335,7 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 			} else {
 				key, err = ecdh.X25519().NewPublicKey(public)
 				if err != nil {
-					return JWK{}, fmt.Errorf("failed to create X25519 public key: %w", err)
+					return JWK{}, fmt.Errorf("%w: %w: failed to create X25519 public key: %w", ErrKeyUnmarshalParameter, ErrInvalidKey, err)
 				}
 			}
 		default:
@@ -347,11 +347,11 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		}
 		n, err := base64urlTrailingPadding(marshal.N)
 		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "n": %w`, KtyRSA, err)
+			return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "n": %w`, ErrKeyUnmarshalParameter, KtyRSA, err)
 		}
 		e, err := base64urlTrailingPadding(marshal.E)
 		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "e": %w`, KtyRSA, err)
+			return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "e": %w`, ErrKeyUnmarshalParameter, KtyRSA, err)
 		}
 		exponent := new(big.Int).SetBytes(e)
 		if exponent.BitLen() > 31 {
@@ -400,7 +400,7 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 			}
 			k, err := base64urlTrailingPadding(marshal.K)
 			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "k": %w`, KtyOct, err)
+				return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "k": %w`, ErrKeyUnmarshalParameter, KtyOct, err)
 			}
 			key = k
 			marshalCopy.K = marshal.K
@@ -419,11 +419,11 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 	for i, cert := range marshal.X5C {
 		raw, err := base64.StdEncoding.DecodeString(cert)
 		if err != nil {
-			return JWK{}, fmt.Errorf("failed to Base64 decode X.509 certificate: %w", err)
+			return JWK{}, fmt.Errorf("%w: failed to Base64 decode X.509 certificate: %w", ErrKeyUnmarshalParameter, err)
 		}
 		x5c[i], err = x509.ParseCertificate(raw)
 		if err != nil {
-			return JWK{}, fmt.Errorf("failed to parse X.509 certificate: %w", err)
+			return JWK{}, fmt.Errorf("%w: failed to parse X.509 certificate: %w", ErrKeyUnmarshalParameter, err)
 		}
 	}
 	jwkX509 := JWKX509Options{
@@ -476,7 +476,7 @@ func base64urlTrailingPadding(s string) ([]byte, error) {
 func ecFixedSize(s, param string, size int) ([]byte, error) {
 	b, err := base64urlTrailingPadding(s)
 	if err != nil {
-		return nil, fmt.Errorf(`failed to decode %s key parameter %q: %w`, KtyEC, param, err)
+		return nil, fmt.Errorf(`%w: failed to decode %s key parameter %q: %w`, ErrKeyUnmarshalParameter, KtyEC, param, err)
 	}
 	if len(b) > size {
 		extra := b[:len(b)-size]
@@ -586,9 +586,29 @@ func validateRSAPrivateKey(key *rsa.PrivateKey) error {
 	if len(key.Primes) < 2 {
 		return fmt.Errorf("%w: %s key requires at least 2 primes", ErrInvalidKey, KtyRSA)
 	}
+	one := big.NewInt(1)
+	if key.D.Cmp(one) <= 0 {
+		return fmt.Errorf(`%w: %s key parameter "d" is out of range`, ErrInvalidKey, KtyRSA)
+	}
+	// crypto/rsa does not check keys of more than two primes, so the checks of RFC 8017 Section 3.2 are made here: the
+	// primes multiply to "n", and "d" is the inverse of "e" modulo each prime minus one.
+	modulus := big.NewInt(1)
 	for _, prime := range key.Primes {
 		if prime == nil {
 			return fmt.Errorf("%w: %s key has a nil prime", ErrInvalidKey, KtyRSA)
+		}
+		if prime.Cmp(one) <= 0 {
+			return fmt.Errorf("%w: %s key has a prime out of range", ErrInvalidKey, KtyRSA)
+		}
+		modulus.Mul(modulus, prime)
+	}
+	if modulus.Cmp(key.N) != 0 {
+		return fmt.Errorf(`%w: %s key primes do not multiply to "n"`, ErrInvalidKey, KtyRSA)
+	}
+	de := new(big.Int).Mul(big.NewInt(int64(key.E)), key.D)
+	for _, prime := range key.Primes {
+		if new(big.Int).Mod(de, new(big.Int).Sub(prime, one)).Cmp(one) != 0 {
+			return fmt.Errorf(`%w: %s key parameter "d" is not the inverse of "e" for every prime`, ErrInvalidKey, KtyRSA)
 		}
 	}
 	err = key.Validate()
@@ -667,7 +687,7 @@ func rsaPrivateUnmarshal(marshal JWKMarshal, publicKey rsa.PublicKey) (*rsa.Priv
 	decode := func(param, s string) (*big.Int, error) {
 		b, err := base64urlTrailingPadding(s)
 		if err != nil {
-			return nil, fmt.Errorf(`failed to decode %s key parameter %q: %w`, KtyRSA, param, err)
+			return nil, fmt.Errorf(`%w: failed to decode %s key parameter %q: %w`, ErrKeyUnmarshalParameter, KtyRSA, param, err)
 		}
 		return new(big.Int).SetBytes(b), nil
 	}

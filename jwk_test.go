@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 )
@@ -231,26 +232,25 @@ func TestJWK_Validate_X5C(t *testing.T) {
 		t.Fatalf("Failed to load X25519 certificate. %s", err)
 	}
 
-	tests := []struct {
-		name     string
+	testCases := map[string]struct {
 		key      any
 		cert     *x509.Certificate
 		mismatch bool
 	}{
-		{name: "ECDSA public key", key: &ecdsaPrivate.PublicKey, cert: ecdsaCertificate},
-		{name: "ECDSA private key", key: ecdsaPrivate, cert: ecdsaCertificate},
-		{name: "Ed25519 private key", key: ed25519Private, cert: ed25519Certificate},
-		{name: "RSA private key", key: rsaPrivate, cert: rsaCertificate},
-		{name: "ECDH P-256 public key", key: ecdhPrivate.PublicKey(), cert: ecdsaCertificate},
-		{name: "ECDH P-256 private key", key: ecdhPrivate, cert: ecdsaCertificate},
-		{name: "X25519 public key", key: x25519Private.PublicKey(), cert: x25519Certificate},
-		{name: "X25519 private key", key: x25519Private, cert: x25519Certificate},
-		{name: "ECDSA private key with RSA certificate", key: ecdsaPrivate, cert: rsaCertificate, mismatch: true},
-		{name: "ECDH P-256 key with another P-256 certificate", key: otherECDH, cert: ecdsaCertificate, mismatch: true},
-		{name: "X25519 key with Ed25519 certificate", key: x25519Private, cert: ed25519Certificate, mismatch: true},
+		"ECDSAPublic":           {key: &ecdsaPrivate.PublicKey, cert: ecdsaCertificate},
+		"ECDSAPrivate":          {key: ecdsaPrivate, cert: ecdsaCertificate},
+		"Ed25519Private":        {key: ed25519Private, cert: ed25519Certificate},
+		"RSAPrivate":            {key: rsaPrivate, cert: rsaCertificate},
+		"ECDHP256Public":        {key: ecdhPrivate.PublicKey(), cert: ecdsaCertificate},
+		"ECDHP256Private":       {key: ecdhPrivate, cert: ecdsaCertificate},
+		"X25519Public":          {key: x25519Private.PublicKey(), cert: x25519Certificate},
+		"X25519Private":         {key: x25519Private, cert: x25519Certificate},
+		"ECDSAWithRSACert":      {key: ecdsaPrivate, cert: rsaCertificate, mismatch: true},
+		"ECDHWithOtherP256Cert": {key: otherECDH, cert: ecdsaCertificate, mismatch: true},
+		"X25519WithEd25519Cert": {key: x25519Private, cert: ed25519Certificate, mismatch: true},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range testCases {
+		t.Run(name, func(t *testing.T) {
 			options := JWKOptions{
 				Marshal: JWKMarshalOptions{Private: true},
 				X509:    JWKX509Options{X5C: []*x509.Certificate{tt.cert}},
@@ -675,7 +675,6 @@ func TestJWK_Thumbprint(t *testing.T) {
 		},
 	}
 	for name, tc := range testCases {
-		tc := tc
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var jwk JWK
@@ -1075,3 +1074,191 @@ T35aWqOyi9S51M8AJ6VoiLgYSufuI7DnlUHjKpoPezhSM+RWW1QFdLR9InCBsfQc
 tiy0Hf8IjaKqtPotx6zTR2E=
 -----END PRIVATE KEY-----`
 )
+
+func TestJWK_Validate_UseKeyOps(t *testing.T) {
+	enc := []KeyOp{KeyOpEncrypt, KeyOpDecrypt, KeyOpWrapKey, KeyOpUnwrapKey, KeyOpDeriveKey, KeyOpDeriveBits}
+	testCases := map[string]struct {
+		use      Use
+		keyOps   []KeyOp
+		validate JWKValidateOptions
+		err      bool
+	}{
+		"None":                    {},
+		"UseSig":                  {use: UseSig},
+		"UseUnregistered":         {use: "custom"},
+		"KeyOpsUnregistered":      {keyOps: []KeyOp{"custom"}},
+		"KeyOpsEmptyValue":        {keyOps: []KeyOp{""}},
+		"SigConsistent":           {use: UseSig, keyOps: []KeyOp{KeyOpSign, KeyOpVerify}},
+		"EncConsistent":           {use: UseEnc, keyOps: enc},
+		"SigWithUnregisteredOp":   {use: UseSig, keyOps: []KeyOp{KeyOpVerify, "custom"}},
+		"UnregisteredUseAnyOp":    {use: "custom", keyOps: []KeyOp{KeyOpEncrypt, KeyOpSign}},
+		"Duplicate":               {keyOps: []KeyOp{KeyOpSign, KeyOpVerify, KeyOpSign}, err: true},
+		"DuplicateUnregistered":   {keyOps: []KeyOp{"custom", "custom"}, err: true},
+		"DuplicateSkipKeyOps":     {keyOps: []KeyOp{KeyOpSign, KeyOpSign}, validate: JWKValidateOptions{SkipKeyOps: true}},
+		"DuplicateSkipUse":        {keyOps: []KeyOp{KeyOpSign, KeyOpSign}, validate: JWKValidateOptions{SkipUse: true}, err: true},
+		"SigConflict":             {use: UseSig, keyOps: []KeyOp{KeyOpVerify, KeyOpEncrypt}, err: true},
+		"SigConflictDeriveBits":   {use: UseSig, keyOps: []KeyOp{KeyOpDeriveBits}, err: true},
+		"EncConflict":             {use: UseEnc, keyOps: []KeyOp{KeyOpVerify}, err: true},
+		"ConflictSkipUse":         {use: UseSig, keyOps: []KeyOp{KeyOpEncrypt}, validate: JWKValidateOptions{SkipUse: true}},
+		"ConflictSkipKeyOps":      {use: UseSig, keyOps: []KeyOp{KeyOpEncrypt}, validate: JWKValidateOptions{SkipKeyOps: true}},
+		"ConflictSkipAll":         {use: UseSig, keyOps: []KeyOp{KeyOpEncrypt}, validate: JWKValidateOptions{SkipAll: true}},
+		"ConflictAndDuplicateEnc": {use: UseEnc, keyOps: []KeyOp{KeyOpEncrypt, KeyOpEncrypt}, err: true},
+	}
+	key := makeECDSAP256(t)
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			options := JWKOptions{
+				Metadata: JWKMetadataOptions{KID: name, KEYOPS: tc.keyOps, USE: tc.use},
+				Validate: tc.validate,
+			}
+			check := func(err error) {
+				if tc.err {
+					if !errors.Is(err, ErrJWKValidation) {
+						t.Fatalf("Should get ErrJWKValidation. %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("Should be valid. %s", err)
+				}
+			}
+
+			// Building a JWK.
+			jwk, err := NewJWKFromKey(key, options)
+			check(err)
+
+			// Reading a JWK.
+			marshal := JWKMarshal{KTY: KtyEC, CRV: CrvP256, KID: name, KEYOPS: tc.keyOps, USE: tc.use}
+			public := newJWK(t, &key.PublicKey, JWKOptions{}).Marshal()
+			marshal.X, marshal.Y = public.X, public.Y
+			_, err = NewJWKFromMarshal(marshal, JWKMarshalOptions{}, tc.validate)
+			check(err)
+
+			if !tc.err {
+				read, err := NewJWKFromMarshal(jwk.Marshal(), JWKMarshalOptions{}, tc.validate)
+				if err != nil {
+					t.Fatalf("Failed to read the JWK built. %s", err)
+				}
+				if read.Marshal().USE != tc.use || !slices.Equal(read.Marshal().KEYOPS, tc.keyOps) {
+					t.Fatal("Reading the JWK should keep use and key_ops.")
+				}
+			}
+		})
+	}
+}
+
+func TestJWK_Copies(t *testing.T) {
+	key := makeEdDSA(t)
+	cert := selfSignedCertificate(t, key)
+	keyOps := []KeyOp{KeyOpSign, KeyOpVerify}
+	x5c := []*x509.Certificate{cert}
+	options := JWKOptions{
+		Metadata: JWKMetadataOptions{KID: "copies", KEYOPS: keyOps},
+		X509:     JWKX509Options{X5C: x5c},
+	}
+	jwk, err := NewJWKFromKey(key, options)
+	if err != nil {
+		t.Fatalf("Failed to build a JWK. %s", err)
+	}
+
+	// Changing the options after building the JWK does not change it.
+	keyOps[0] = KeyOpEncrypt
+	x5c[0] = nil
+	if jwk.Marshal().KEYOPS[0] != KeyOpSign || jwk.X509().X5C[0] != cert {
+		t.Fatal("Changing the options given should not change the JWK.")
+	}
+	err = jwk.Validate()
+	if err != nil {
+		t.Fatalf("The JWK should still be valid after its options change. %s", err)
+	}
+
+	// Changing what Marshal and X509 return does not change the JWK.
+	m := jwk.Marshal()
+	m.KEYOPS[1] = KeyOpDecrypt
+	m.X5C[0] = "changed"
+	x := jwk.X509()
+	x.X5C[0] = nil
+	if jwk.Marshal().KEYOPS[1] != KeyOpVerify || jwk.Marshal().X5C[0] == "changed" || jwk.X509().X5C[0] != cert {
+		t.Fatal("Changing what Marshal or X509 returns should not change the JWK.")
+	}
+	err = jwk.Validate()
+	if err != nil {
+		t.Fatalf("The JWK should still be valid. %s", err)
+	}
+
+	rsaJWK := newJWK(t, makeRSA(t), JWKOptions{Marshal: JWKMarshalOptions{Private: true}})
+	m = rsaJWK.Marshal()
+	m.OTH[0].R = "changed"
+	if rsaJWK.Marshal().OTH[0].R == "changed" {
+		t.Fatal(`Changing the "oth" Marshal returns should not change the JWK.`)
+	}
+}
+
+// TestSkippedKeyReasons checks that every skipped key's error wraps one of the sentinels SkippedKeyError documents, so
+// a caller can sort skips by reason.
+func TestSkippedKeyReasons(t *testing.T) {
+	good := newJWK(t, makeECDSAP256(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "good"}}).Marshal()
+	octJWK := newJWK(t, []byte("secret"), JWKOptions{Marshal: JWKMarshalOptions{Private: true}}).Marshal()
+	bad := map[string]func(m *JWKMarshal){
+		"AlgMismatch":  func(m *JWKMarshal) { m.ALG = AlgRS256 },
+		"BadBase64X":   func(m *JWKMarshal) { m.X = invalidB64URL },
+		"BadX5C":       func(m *JWKMarshal) { m.X5C = []string{"!"} },
+		"BadX5CDER":    func(m *JWKMarshal) { m.X5C = []string{"AAAA"} },
+		"DuplicateOps": func(m *JWKMarshal) { m.KEYOPS = []KeyOp{KeyOpSign, KeyOpSign} },
+		"EmptyKty":     func(m *JWKMarshal) { m.KTY = "" },
+		"MissingY":     func(m *JWKMarshal) { m.Y = "" },
+		"OctPublic":    func(m *JWKMarshal) { *m = octJWK },
+		"OffCurve":     func(m *JWKMarshal) { m.Y = m.X },
+		"UnknownCurve": func(m *JWKMarshal) { m.CRV = CrvSECP256K1 },
+		"UnknownKty":   func(m *JWKMarshal) { m.KTY = "custom" },
+		"UseConflict":  func(m *JWKMarshal) { m.USE, m.KEYOPS = UseEnc, []KeyOp{KeyOpSign} },
+		"X5UNotHTTPS":  func(m *JWKMarshal) { m.X5U = "http://example.com/cert" },
+		"X5UNotURL":    func(m *JWKMarshal) { m.X5U = "not a URL" },
+	}
+	sentinels := []error{ErrUnsupportedKey, ErrKeyUnmarshalParameter, ErrInvalidKey, ErrJWKValidation, ErrOptions}
+	jwks := JWKSMarshal{Keys: []JWKMarshal{good}}
+	var names []string
+	for name, mutate := range bad {
+		m := good
+		m.KID = name
+		mutate(&m)
+		if name == "OctPublic" {
+			m.KID = name
+		}
+		jwks.Keys = append(jwks.Keys, m)
+		names = append(names, name)
+	}
+	keys, err := jwks.JWKSlice(JWKMarshalOptions{}, JWKValidateOptions{})
+	if len(keys) != 1 || keys[0].Marshal().KID != "good" {
+		for _, k := range keys {
+			t.Logf("Loaded %q.", k.Marshal().KID)
+		}
+		t.Fatalf("Only the good key should load, got %d keys.", len(keys))
+	}
+	skipped, ok := errors.AsType[*SkippedKeysError](err)
+	if !ok {
+		t.Fatalf("Should get a *SkippedKeysError. %v", err)
+	}
+	reported := make(map[string]bool)
+	for _, k := range skipped.Keys {
+		reported[k.KID] = true
+		found := false
+		for _, sentinel := range sentinels {
+			if errors.Is(k.Err, sentinel) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("Key %q was skipped with an error that wraps no sentinel: %v", k.KID, k.Err)
+		}
+		if !errors.Is(k, ErrSkippedKey) || k.Index < 1 || k.Index >= len(jwks.Keys) || jwks.Keys[k.Index].KID != k.KID {
+			t.Errorf("Key %q has the wrong index or does not wrap ErrSkippedKey.", k.KID)
+		}
+	}
+	for _, name := range names {
+		if !reported[name] {
+			t.Errorf("Key %q should have been skipped.", name)
+		}
+	}
+}
