@@ -76,7 +76,7 @@ func (s *Set) KeyDelete(kid string) int {
 }
 
 // KeyReplaceAll replaces every key in the set with the given keys.
-func (s *Set) KeyReplaceAll(keys []JWK) {
+func (s *Set) KeyReplaceAll(keys ...JWK) {
 	s.mux.Lock()
 	defer s.mux.Unlock()
 	s.keys = slices.Clone(keys)
@@ -90,18 +90,18 @@ func (s *Set) JSON() (json.RawMessage, error) {
 
 // JSONPublic returns the JSON representation of the set's public keys. Symmetric keys are left out.
 func (s *Set) JSONPublic() (json.RawMessage, error) {
-	return s.JSONWithOptions(JWKMarshalOptions{}, JWKValidateOptions{})
+	return s.JSONWithOptions(JWKMarshalOptions{})
 }
 
 // JSONPrivate returns the JSON representation of the set with its public and private key material.
 func (s *Set) JSONPrivate() (json.RawMessage, error) {
-	return s.JSONWithOptions(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+	return s.JSONWithOptions(JWKMarshalOptions{Private: true})
 }
 
 // JSONWithOptions returns the JSON representation of the set with the given options, which override the options each
 // key was created with.
-func (s *Set) JSONWithOptions(marshalOptions JWKMarshalOptions, validateOptions JWKValidateOptions) (json.RawMessage, error) {
-	jwks, err := s.MarshalWithOptions(marshalOptions, validateOptions)
+func (s *Set) JSONWithOptions(marshalOptions JWKMarshalOptions) (json.RawMessage, error) {
+	jwks, err := s.MarshalWithOptions(marshalOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +121,12 @@ func (s *Set) Marshal() JWKSMarshal {
 // MarshalWithOptions returns the set as a type that can be marshaled into JSON, with the given options, which override
 // the options each key was created with. A key the options leave out, such as a symmetric key without
 // JWKMarshalOptions.Private, is skipped.
-func (s *Set) MarshalWithOptions(marshalOptions JWKMarshalOptions, validateOptions JWKValidateOptions) (JWKSMarshal, error) {
+func (s *Set) MarshalWithOptions(marshalOptions JWKMarshalOptions) (JWKSMarshal, error) {
 	keys := s.snapshot()
 	jwks := JWKSMarshal{Keys: make([]JWKMarshal, 0, len(keys))}
 	for _, key := range keys {
 		options := key.options
 		options.Marshal = marshalOptions
-		options.Validate = validateOptions
 		marshal, err := keyMarshal(key.key, options)
 		if err != nil {
 			if errors.Is(err, ErrOptions) {

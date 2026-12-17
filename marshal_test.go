@@ -1292,7 +1292,7 @@ func TestUnmarshalECDSALenient(t *testing.T) {
 			if NewSet(jwk).Marshal().Keys[0].X != m.X {
 				t.Fatal("Marshal should give the key as it was read.")
 			}
-			written, err := NewSet(jwk).MarshalWithOptions(JWKMarshalOptions{}, JWKValidateOptions{})
+			written, err := NewSet(jwk).MarshalWithOptions(JWKMarshalOptions{})
 			if err != nil {
 				t.Fatalf("Failed to write the JWK Set. %s", err)
 			}

@@ -51,7 +51,8 @@ type JWKValidateOptions struct {
 	*/
 	// CheckX509ValidTime is used to indicate that the X.509 certificate's valid time should be checked.
 	CheckX509ValidTime bool
-	// SkipAll is used to skip all validation.
+	// SkipAll skips all validation, including the check that a registered alg fits the key. Key material is checked
+	// regardless: a private key must match its public key.
 	SkipAll bool
 	// SkipKeyOps skips the key_ops checks of RFC 7517 Section 4.3: no duplicate values, and consistency with use.
 	// Values the IANA registry does not hold are always accepted.
@@ -101,9 +102,11 @@ func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
 	}
-	err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
-	if err != nil {
-		return JWK{}, fmt.Errorf("%w: %w", ErrOptions, err)
+	if !options.Validate.SkipAll {
+		err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
+		if err != nil {
+			return JWK{}, fmt.Errorf("%w: %w", ErrOptions, err)
+		}
 	}
 	j := JWK{
 		key:     key,
@@ -161,9 +164,11 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
 	}
-	err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
-	if err != nil {
-		return JWK{}, fmt.Errorf("%w: %w: %w", ErrX509Mismatch, ErrOptions, err)
+	if !options.Validate.SkipAll {
+		err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
+		if err != nil {
+			return JWK{}, fmt.Errorf("%w: %w: %w", ErrX509Mismatch, ErrOptions, err)
+		}
 	}
 	j := JWK{
 		key:     key,

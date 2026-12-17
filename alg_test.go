@@ -191,6 +191,15 @@ func TestAlgFits(t *testing.T) {
 				if errors.Is(err, ErrUnsupportedKey) {
 					t.Fatal("Building a JWK with a mismatched alg should not be an unsupported key.")
 				}
+				skipAll := options
+				skipAll.Validate.SkipAll = true
+				built, err := NewJWKFromKey(tc.key, skipAll)
+				if err != nil {
+					t.Fatalf("SkipAll should skip the alg check when building a JWK. %s", err)
+				}
+				if built.Marshal().ALG != tc.alg {
+					t.Fatalf("Expected alg %q, got %q.", tc.alg, built.Marshal().ALG)
+				}
 			} else if err != nil {
 				t.Fatalf("Failed to build a JWK. %s", err)
 			}
@@ -214,9 +223,12 @@ func TestAlgFits(t *testing.T) {
 			if !errors.Is(err, ErrUnsupportedKey) || !errors.Is(err, ErrKeyUnmarshalParameter) {
 				t.Fatalf("Reading a JWK should fail with ErrUnsupportedKey and ErrKeyUnmarshalParameter. %v", err)
 			}
-			_, err = NewJWKFromMarshal(marshal, JWKMarshalOptions{Private: true}, JWKValidateOptions{SkipAll: true})
-			if !errors.Is(err, ErrUnsupportedKey) {
-				t.Fatalf("SkipAll should not skip the alg check, which is part of reading the key. %v", err)
+			read, err := NewJWKFromMarshal(marshal, JWKMarshalOptions{Private: true}, JWKValidateOptions{SkipAll: true})
+			if err != nil {
+				t.Fatalf("SkipAll should skip the alg check when reading a JWK. %s", err)
+			}
+			if read.Marshal().ALG != tc.alg {
+				t.Fatalf("Expected alg %q, got %q.", tc.alg, read.Marshal().ALG)
 			}
 			loaded, err := JWKSMarshal{Keys: []JWKMarshal{marshal}}.JWKSlice(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
 			if len(loaded) != 0 {
@@ -260,6 +272,17 @@ func TestAlgFitsX5C(t *testing.T) {
 			if tc.err {
 				if !errors.Is(err, ErrX509Mismatch) || !errors.Is(err, ErrOptions) {
 					t.Fatalf("Should fail with ErrX509Mismatch and ErrOptions. %v", err)
+				}
+				jwk, err = NewJWKFromX5C(JWKOptions{
+					Metadata: JWKMetadataOptions{ALG: tc.alg},
+					Validate: JWKValidateOptions{SkipAll: true},
+					X509:     JWKX509Options{X5C: []*x509.Certificate{tc.cert}},
+				})
+				if err != nil {
+					t.Fatalf("SkipAll should skip the alg check when building a JWK from a certificate. %s", err)
+				}
+				if jwk.Marshal().ALG != tc.alg {
+					t.Fatalf("Expected alg %q, got %q.", tc.alg, jwk.Marshal().ALG)
 				}
 				return
 			}

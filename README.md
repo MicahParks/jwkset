@@ -136,8 +136,8 @@ not implement any cryptographic algorithms itself.
 * Reading a JWK Set skips the keys it cannot use, as RFC 7517 Section 5 says, and returns the rest with a
   `*jwkset.SkippedKeysError` that names each skipped key by index and key ID. `errors.Is(err, jwkset.ErrSkippedKey)`
   tells a skip apart from any other error.
-* A registered `alg` must fit its key: a JWK of an RSA key with the `alg` `ES256` is refused. An unregistered `alg` is
-  accepted, as RFC 7517 Section 4.4 allows.
+* A registered `alg` must fit its key: a JWK of an RSA key with the `alg` `ES256` is refused, unless
+  `JWKValidateOptions.SkipAll` is set. An unregistered `alg` is accepted, as RFC 7517 Section 4.4 allows.
 * This project does no I/O. To check an `x5u`, fetch the certificates, load them with `LoadCertificates`, and give them
   as `JWKX509Options.X5C`.
 * This project does not currently support JWK Set encryption using JWE. This would involve implementing the relevant JWE

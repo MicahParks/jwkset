@@ -91,7 +91,7 @@ func TestSetKeyAppendKeyReplaceAll(t *testing.T) {
 	}
 
 	given := []JWK{newSetTestJWK(t, []byte("new"), "new")}
-	set.KeyReplaceAll(given)
+	set.KeyReplaceAll(given...)
 	given[0] = newSetTestJWK(t, []byte("changed"), "changed")
 	keys, _ = set.KeyReadAll(context.Background())
 	if len(keys) != 1 || keys[0].Marshal().KID != "new" {
@@ -101,6 +101,12 @@ func TestSetKeyAppendKeyReplaceAll(t *testing.T) {
 	again, _ := set.KeyReadAll(context.Background())
 	if again[0].Marshal().KID != "new" {
 		t.Fatalf("KeyReadAll should return a copy.")
+	}
+
+	set.KeyReplaceAll()
+	keys, _ = set.KeyReadAll(context.Background())
+	if len(keys) != 0 {
+		t.Fatalf("KeyReplaceAll with no keys should empty the set. Got %d keys.", len(keys))
 	}
 }
 
@@ -307,7 +313,7 @@ func TestSetMarshalInvalidKey(t *testing.T) {
 	if !errors.Is(err, ErrUnsupportedKey) {
 		t.Fatalf("Writing a zero JWK should fail with ErrUnsupportedKey. %v", err)
 	}
-	_, err = set.MarshalWithOptions(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+	_, err = set.MarshalWithOptions(JWKMarshalOptions{Private: true})
 	if !errors.Is(err, ErrUnsupportedKey) {
 		t.Fatalf("Writing a zero JWK should fail with ErrUnsupportedKey. %v", err)
 	}
@@ -335,7 +341,7 @@ func TestSetConcurrentAll(t *testing.T) {
 			for range 50 {
 				switch i % 4 {
 				case 0:
-					set.KeyReplaceAll(keys)
+					set.KeyReplaceAll(keys...)
 				case 1:
 					set.KeyAppend(keys...)
 					set.KeyDelete("a")
@@ -344,7 +350,7 @@ func TestSetConcurrentAll(t *testing.T) {
 					_ = set.Marshal()
 				case 3:
 					_, _ = set.JSON()
-					_, _ = set.MarshalWithOptions(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+					_, _ = set.MarshalWithOptions(JWKMarshalOptions{Private: true})
 				}
 			}
 		})

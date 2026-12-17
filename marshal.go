@@ -411,9 +411,11 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		return JWK{}, fmt.Errorf("%w: %s (kty)", ErrUnsupportedKey, marshal.KTY)
 	}
 	marshalCopy.KTY = marshal.KTY
-	err := algFits(marshal.ALG, marshalCopy.KTY, marshalCopy.CRV)
-	if err != nil {
-		return JWK{}, fmt.Errorf("%w: %w: %w", ErrKeyUnmarshalParameter, ErrUnsupportedKey, err)
+	if !validateOptions.SkipAll {
+		err := algFits(marshal.ALG, marshalCopy.KTY, marshalCopy.CRV)
+		if err != nil {
+			return JWK{}, fmt.Errorf("%w: %w: %w", ErrKeyUnmarshalParameter, ErrUnsupportedKey, err)
+		}
 	}
 	x5c := make([]*x509.Certificate, len(marshal.X5C))
 	for i, cert := range marshal.X5C {
