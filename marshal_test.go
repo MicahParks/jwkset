@@ -9,6 +9,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rsa"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"reflect"
@@ -177,7 +178,7 @@ func TestMarshalECDHNIST(t *testing.T) {
 	tests := []struct {
 		name  string
 		ecdsa func(t *testing.T) *ecdsa.PrivateKey
-		crv   CRV
+		crv   Crv
 		d     string
 		x     string
 		y     string
@@ -247,7 +248,7 @@ func TestMarshalECDHInvalidKey(t *testing.T) {
 }
 
 func TestMarshalECDSA(t *testing.T) {
-	keyOps := []KEYOPS{KeyOpsSign, KeyOpsVerify}
+	keyOps := []KeyOp{KeyOpSign, KeyOpVerify}
 	checkMarshal := func(marshal JWKMarshal, options JWKOptions) {
 		if marshal.ALG != AlgES512 {
 			t.Fatal(`Marshaled parameter "alg" does not match original key.`)
@@ -928,7 +929,7 @@ func TestUnmarshalRSA(t *testing.T) {
 		P:   rsa2048P,
 		Q:   rsa2048Q,
 		QI:  rsa2048QI,
-		OTH: []OtherPrimes{
+		OTH: []OtherPrime{
 			{
 				D: rsa2048OthD1,
 				R: rsa2048OthR1,
@@ -1070,39 +1071,82 @@ func TestUnmarshalUnsupported(t *testing.T) {
 	}
 }
 
-func TestJWKSMarshalSkipsUnsupported(t *testing.T) {
+func TestJWKSMarshalJWKSlice(t *testing.T) {
 	set := JWKSMarshal{
 		Keys: []JWKMarshal{
 			{KTY: "urn:example:future-kty", KID: "unknown-kty"},
 			{KTY: KtyOKP, CRV: CrvEd448, KID: "unsupported-curve", X: eddsaPublic},
 			{KTY: KtyOKP, CRV: CrvEd25519, KID: "supported", X: eddsaPublic},
+			{KTY: KtyOKP, CRV: CrvEd25519, X: "not base64url!"},
+			{KTY: KtyOKP, CRV: CrvEd25519, KID: "missing-x"},
 		},
 	}
 
-	jwks, err := set.JWKSlice()
-	if err != nil {
-		t.Fatalf("Unsupported keys should be skipped. %s", err)
+	keys, err := set.JWKSlice(JWKMarshalOptions{}, JWKValidateOptions{})
+	if len(keys) != 1 || keys[0].Marshal().KID != "supported" {
+		t.Fatalf("Expected only the supported key, got %d keys.", len(keys))
 	}
-	if len(jwks) != 1 || jwks[0].Marshal().KID != "supported" {
-		t.Fatalf("Expected only the supported key, got %d keys.", len(jwks))
+	if !errors.Is(err, ErrSkippedKey) {
+		t.Fatalf("Expected ErrSkippedKey. %v", err)
+	}
+	skipped, ok := errors.AsType[*SkippedKeysError](err)
+	if !ok {
+		t.Fatalf("Expected a *SkippedKeysError. %T", err)
+	}
+	expected := map[int]struct {
+		kid         string
+		unsupported bool
+	}{
+		0: {kid: "unknown-kty", unsupported: true},
+		1: {kid: "unsupported-curve", unsupported: true},
+		3: {kid: "", unsupported: false},
+		4: {kid: "missing-x", unsupported: false},
+	}
+	if len(skipped.Keys) != len(expected) {
+		t.Fatalf("Expected %d skipped keys, got %d.", len(expected), len(skipped.Keys))
+	}
+	for _, k := range skipped.Keys {
+		want, ok := expected[k.Index]
+		if !ok {
+			t.Fatalf("Unexpected skipped index %d.", k.Index)
+		}
+		if k.KID != want.kid {
+			t.Fatalf("Index %d: expected kid %q, got %q.", k.Index, want.kid, k.KID)
+		}
+		if errors.Is(k.Err, ErrUnsupportedKey) != want.unsupported {
+			t.Fatalf("Index %d: ErrUnsupportedKey should be %t. %s", k.Index, want.unsupported, k.Err)
+		}
 	}
 
-	store, err := set.ToStorage()
-	if err != nil {
-		t.Fatalf("Unsupported keys should be skipped. %s", err)
+	store, err := set.ToSet(JWKMarshalOptions{}, JWKValidateOptions{})
+	if !errors.Is(err, ErrSkippedKey) {
+		t.Fatalf("Expected ErrSkippedKey from ToSet. %v", err)
 	}
-	all, err := store.KeyReadAll(context.Background())
-	if err != nil {
-		t.Fatalf("Failed to read keys from storage. %s", err)
-	}
+	all, _ := store.KeyReadAll(context.Background())
 	if len(all) != 1 || all[0].Marshal().KID != "supported" {
-		t.Fatalf("Expected only the supported key in storage, got %d keys.", len(all))
+		t.Fatalf("Expected only the supported key in the set, got %d keys.", len(all))
 	}
 
-	set.Keys = append(set.Keys, JWKMarshal{KTY: KtyOKP, CRV: CrvEd25519, KID: "invalid", X: "not base64url!"})
-	_, err = set.JWKSlice()
-	if err == nil || errors.Is(err, ErrUnsupportedKey) {
-		t.Fatalf("An invalid key of a supported type should still return an error. %v", err)
+	keys, err = JWKSMarshal{Keys: set.Keys[2:3]}.JWKSlice(JWKMarshalOptions{}, JWKValidateOptions{})
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("A set with no skipped keys should return no error. %v", err)
+	}
+}
+
+func TestJWKSMarshalJSONEmpty(t *testing.T) {
+	for name, jwks := range map[string]JWKSMarshal{
+		"Nil":   {},
+		"Empty": {Keys: []JWKMarshal{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(jwks)
+			if err != nil {
+				t.Fatalf("Failed to marshal. %s", err)
+			}
+			if string(raw) != `{"keys":[]}` {
+				t.Fatalf("Expected an empty keys array, got %s.", raw)
+			}
+		})
 	}
 }
 

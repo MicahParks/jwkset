@@ -44,7 +44,7 @@ func TestCRV(t *testing.T) {
 }
 
 func TestKEYOPS(t *testing.T) {
-	k := KeyOpsSign
+	k := KeyOpSign
 	if k.String() != string(k) {
 		t.Errorf("Failed to get proper string from String method.")
 	}

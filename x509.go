@@ -12,11 +12,6 @@ import (
 	"fmt"
 )
 
-var (
-	// ErrX509Infer is returned when the key type cannot be inferred from the PEM block type.
-	ErrX509Infer = errors.New("failed to infer X509 key type")
-)
-
 // LoadCertificate loads an X509 certificate from a PEM block.
 func LoadCertificate(pemBlock []byte) (*x509.Certificate, error) {
 	cert, err := x509.ParseCertificate(pemBlock)

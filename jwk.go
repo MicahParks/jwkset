@@ -2,24 +2,16 @@ package jwkset
 
 import (
 	"bytes"
-	"context"
 	"crypto"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
-	"net/http"
 	"net/url"
 	"slices"
 	"time"
-)
-
-var (
-	// ErrPadding indicates that there is invalid padding.
-	ErrPadding = errors.New("padding error")
 )
 
 // JWK represents a JSON Web Key.
@@ -58,9 +50,6 @@ type JWKValidateOptions struct {
 	*/
 	// CheckX509ValidTime is used to indicate that the X.509 certificate's valid time should be checked.
 	CheckX509ValidTime bool
-	// GetX5U is used to get and validate the X.509 certificate from the X5U URI. Use DefaultGetX5U for the default
-	// behavior.
-	GetX5U func(x5u *url.URL) ([]*x509.Certificate, error)
 	// SkipAll is used to skip all validation.
 	SkipAll bool
 	// SkipKeyOps is used to skip validation of the key operations (key_ops).
@@ -78,13 +67,13 @@ type JWKValidateOptions struct {
 // JWKMetadataOptions are direct passthroughs into the JWKMarshal.
 type JWKMetadataOptions struct {
 	// ALG is the algorithm (alg).
-	ALG ALG
+	ALG Alg
 	// KID is the key ID (kid).
 	KID string
 	// KEYOPS is the key operations (key_ops).
-	KEYOPS []KEYOPS
+	KEYOPS []KeyOp
 	// USE is the key use (use).
-	USE USE
+	USE Use
 }
 
 // JWKOptions are used to specify options for marshaling a JSON Web Key.
@@ -172,34 +161,6 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 		return JWK{}, fmt.Errorf("failed to validate JSON Web Key: %w", err)
 	}
 	return j, nil
-}
-
-// NewJWKFromX5U uses the X.509 X5U information in the options to create a JWK.
-func NewJWKFromX5U(options JWKOptions) (JWK, error) {
-	if options.X509.X5U == "" {
-		return JWK{}, fmt.Errorf("%w: no X.509 URI provided", ErrOptions)
-	}
-	u, err := url.ParseRequestURI(options.X509.X5U)
-	if err != nil {
-		return JWK{}, fmt.Errorf("failed to parse X5U URI: %w", errors.Join(ErrOptions, err))
-	}
-	if !options.Validate.SkipX5UScheme && u.Scheme != "https" {
-		return JWK{}, fmt.Errorf("%w: X5U URI scheme must be https", errors.Join(ErrOptions))
-	}
-	get := options.Validate.GetX5U
-	if get == nil {
-		get = DefaultGetX5U
-	}
-	certs, err := get(u)
-	if err != nil {
-		return JWK{}, fmt.Errorf("failed to get X5U URI: %w", err)
-	}
-	options.X509.X5C = certs
-	jwk, err := NewJWKFromX5C(options)
-	if err != nil {
-		return JWK{}, fmt.Errorf("failed to create JWK from fetched X5U assets: %w", err)
-	}
-	return jwk, nil
 }
 
 // Key returns the public or private cryptographic key associated with the JWK.
@@ -392,7 +353,6 @@ func (j JWK) Validate() error {
 		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
 	}
 
-	// Saved for last because it may involve a network request.
 	if j.marshal.X5U != "" || j.options.X509.X5U != "" {
 		if j.marshal.X5U != j.options.X509.X5U {
 			return fmt.Errorf("%w: X5U in marshal does not match X5U in options", errors.Join(ErrJWKValidation, ErrOptions))
@@ -403,26 +363,6 @@ func (j JWK) Validate() error {
 		}
 		if !j.options.Validate.SkipX5UScheme && u.Scheme != "https" {
 			return fmt.Errorf("%w: X5U URI scheme must be https", errors.Join(ErrJWKValidation, ErrOptions))
-		}
-		if j.options.Validate.GetX5U != nil {
-			certs, err := j.options.Validate.GetX5U(u)
-			if err != nil {
-				return fmt.Errorf("failed to get X5U URI: %w", errors.Join(ErrJWKValidation, ErrOptions, err))
-			}
-			if len(certs) == 0 {
-				return fmt.Errorf("%w: X5U URI did not return any certificates", errors.Join(ErrJWKValidation, ErrOptions))
-			}
-			larger := certs
-			smaller := j.options.X509.X5C
-			if len(j.options.X509.X5C) > len(certs) {
-				larger = j.options.X509.X5C
-				smaller = certs
-			}
-			for i, c := range smaller {
-				if !c.Equal(larger[i]) {
-					return fmt.Errorf("%w: the X5C and X5U (remote resource) parameters are not a full or partial match", errors.Join(ErrJWKValidation, ErrOptions))
-				}
-			}
 		}
 	}
 
@@ -471,34 +411,6 @@ func (j JWK) Thumbprint(h crypto.Hash) (string, error) {
 	out := h.New()
 	_, _ = out.Write(encoded)
 	return base64.RawURLEncoding.EncodeToString(out.Sum(nil)), nil
-}
-
-// DefaultGetX5U is the default implementation of the GetX5U field for JWKValidateOptions.
-func DefaultGetX5U(u *url.URL) ([]*x509.Certificate, error) {
-	timeout := time.Minute
-	ctx, cancel := context.WithTimeoutCause(context.Background(), timeout, fmt.Errorf("%w: timeout of %s reached", ErrGetX5U, timeout.String()))
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create X5U request: %w", errors.Join(ErrGetX5U, err))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to do X5U request: %w", errors.Join(ErrGetX5U, err))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: X5U request returned status code %d", ErrGetX5U, resp.StatusCode)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read X5U response body: %w", errors.Join(ErrGetX5U, err))
-	}
-	certs, err := LoadCertificates(b)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse X5U response body: %w", errors.Join(ErrGetX5U, err))
-	}
-	return certs, nil
 }
 
 func cmpBase64Int(first, second string, strictPadding bool) error {

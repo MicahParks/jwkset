@@ -1,7 +1,6 @@
 package jwkset
 
 import (
-	"context"
 	"crypto"
 	"crypto/ecdh"
 	"crypto/ecdsa"
@@ -43,11 +42,7 @@ func TestNewJWKFromRawJSON(t *testing.T) {
 }
 
 func TestJSON(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-
-	jwks := NewMemoryStorage()
-	testJSON(ctx, t, jwks)
+	testJSON(t, NewSet())
 }
 
 func TestJWK_X5T(t *testing.T) {
@@ -174,7 +169,7 @@ func TestJWK_Validate(t *testing.T) {
 	}
 	jwk.marshal.USE = ""
 
-	jwk.marshal.KEYOPS = []KEYOPS{invalidStr}
+	jwk.marshal.KEYOPS = []KeyOp{invalidStr}
 	err = jwk.Validate()
 	if err == nil {
 		t.Fatalf("Expected to fail validation for invalid key operations.")
@@ -195,7 +190,7 @@ func TestJWK_Validate(t *testing.T) {
 	}
 	jwk.options.Metadata.KID = ""
 
-	jwk.options.Metadata.KEYOPS = []KEYOPS{KeyOpsSign}
+	jwk.options.Metadata.KEYOPS = []KeyOp{KeyOpSign}
 	err = jwk.Validate()
 	if err == nil {
 		t.Fatalf("Expected to fail validation for options not matching key operations.")
@@ -285,9 +280,9 @@ func TestJWK_Ed25519ALG(t *testing.T) {
 	certificate := selfSignedCertificate(t, private)
 
 	testCases := map[string]struct {
-		alg     ALG
+		alg     Alg
 		x5c     bool
-		want    ALG
+		want    Alg
 		wantErr error
 	}{
 		"Default":           {want: AlgEdDSA},
@@ -829,7 +824,7 @@ func TestCmpBase64Octet(t *testing.T) {
 	}
 }
 
-func testJSON(ctx context.Context, t *testing.T, jwks Storage) {
+func testJSON(t *testing.T, jwks *Set) {
 	b, err := base64.RawURLEncoding.DecodeString(x25519PrivateKey)
 	if err != nil {
 		t.Fatalf("Failed to decode ECDH X25519 private key. %s", err)
@@ -838,14 +833,14 @@ func testJSON(ctx context.Context, t *testing.T, jwks Storage) {
 	if err != nil {
 		t.Fatalf("Failed to generate ECDH X25519 key. %s", err)
 	}
-	writeKey(ctx, t, jwks, x25519Priv, x25519ID, true)
+	writeKey(t, jwks, x25519Priv, x25519ID, true)
 
 	block, _ := pem.Decode([]byte(ecPrivateKey))
 	eKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		t.Fatalf("Failed to parse EC private key. %s", err)
 	}
-	writeKey(ctx, t, jwks, eKey, eID, true)
+	writeKey(t, jwks, eKey, eID, true)
 
 	edPriv, err := base64.RawURLEncoding.DecodeString(edPrivateKey)
 	if err != nil {
@@ -856,25 +851,25 @@ func testJSON(ctx context.Context, t *testing.T, jwks Storage) {
 		t.Fatalf("Failed to decode EdDSA public key. %s", err)
 	}
 	ed := ed25519.PrivateKey(append(edPriv, edPub...))
-	writeKey(ctx, t, jwks, ed, edID, true)
+	writeKey(t, jwks, ed, edID, true)
 
 	block, _ = pem.Decode([]byte(rsaPrivateKey))
 	rKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		t.Fatalf("Failed to parse RSA private key. %s", err)
 	}
-	writeKey(ctx, t, jwks, rKey, rID, true)
+	writeKey(t, jwks, rKey, rID, true)
 
 	hKey := []byte(hmacSecret)
-	writeKey(ctx, t, jwks, hKey, hID, true)
+	writeKey(t, jwks, hKey, hID, true)
 
-	jsonRepresentation, err := jwks.JSONPublic(ctx)
+	jsonRepresentation, err := jwks.JSONPublic()
 	if err != nil {
 		t.Fatalf("Failed to get JSON. %s", err)
 	}
 	compareJSON(t, jsonRepresentation, false)
 
-	jsonRepresentation, err = jwks.JSONPrivate(ctx)
+	jsonRepresentation, err = jwks.JSONPrivate()
 	if err != nil {
 		t.Fatalf("Failed to get JSON. %s", err)
 	}
@@ -913,7 +908,7 @@ func compareJSON(t *testing.T, actual json.RawMessage, private bool) {
 
 		var expectedJSON json.RawMessage
 		var matchingAttributes []string
-		switch KTY(kty) {
+		switch Kty(kty) {
 		case KtyEC:
 			expectedJSON = json.RawMessage(ecExpected)
 			matchingAttributes = []string{"kty", "kid", "crv", "x", "y"}
@@ -925,7 +920,7 @@ func compareJSON(t *testing.T, actual json.RawMessage, private bool) {
 			if private {
 				matchingAttributes = append(matchingAttributes, "d")
 			}
-			switch CRV(key["crv"].(string)) {
+			switch Crv(key["crv"].(string)) {
 			case CrvEd25519:
 				matchingAttributes = append(matchingAttributes, "alg")
 				expectedJSON = json.RawMessage(edExpected)
@@ -970,7 +965,7 @@ func compareJSON(t *testing.T, actual json.RawMessage, private bool) {
 	}
 }
 
-func writeKey(ctx context.Context, t *testing.T, jwks Storage, key any, keyID string, private bool) {
+func writeKey(t *testing.T, jwks *Set, key any, keyID string, private bool) {
 	marshal := JWKMarshalOptions{
 		Private: private,
 	}
@@ -985,10 +980,7 @@ func writeKey(ctx context.Context, t *testing.T, jwks Storage, key any, keyID st
 	if err != nil {
 		t.Fatalf("Failed to create JWK from key ID %q. %s", keyID, err)
 	}
-	err = jwks.KeyWrite(ctx, jwk)
-	if err != nil {
-		t.Fatalf("Failed to write key ID %q. %s", keyID, err)
-	}
+	jwks.KeyAppend(jwk)
 }
 
 const (

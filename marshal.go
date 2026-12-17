@@ -1,7 +1,6 @@
 package jwkset
 
 import (
-	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -11,7 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -19,26 +18,9 @@ import (
 	"strings"
 )
 
-var (
-	// ErrGetX5U indicates there was an error getting the X5U remote resource.
-	ErrGetX5U = errors.New("failed to get X5U via given URI")
-	// ErrInvalidKey indicates that a key's material is cryptographically invalid.
-	ErrInvalidKey = errors.New("invalid key")
-	// ErrJWKValidation indicates that a JWK failed to validate.
-	ErrJWKValidation = errors.New("failed to validate JWK")
-	// ErrKeyUnmarshalParameter indicates that a JWK's attributes are invalid and cannot be unmarshaled.
-	ErrKeyUnmarshalParameter = errors.New("unable to unmarshal JWK due to invalid attributes")
-	// ErrOptions indicates that the given options caused an error.
-	ErrOptions = errors.New("the given options caused an error")
-	// ErrUnsupportedKey indicates a key is not supported.
-	ErrUnsupportedKey = errors.New("unsupported key")
-	// ErrX509Mismatch indicates that the X.509 certificate does not match the key.
-	ErrX509Mismatch = errors.New("the X.509 certificate does not match Golang key type")
-)
-
-// OtherPrimes is for RSA private keys that have more than 2 primes.
+// OtherPrime describes one prime beyond the second of an RSA private key, an element of "oth".
 // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
-type OtherPrimes struct {
+type OtherPrime struct {
 	R string `json:"r,omitempty"` // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7.1
 	D string `json:"d,omitempty"` // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7.2
 	T string `json:"t,omitempty"` // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7.3
@@ -52,16 +34,16 @@ type OtherPrimes struct {
 //
 // You can find the full list at https://www.iana.org/assignments/jose/jose.xhtml under "JSON Web Key Parameters".
 type JWKMarshal struct {
-	KTY     KTY           `json:"kty,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.1
-	USE     USE           `json:"use,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.2
-	KEYOPS  []KEYOPS      `json:"key_ops,omitempty"`  // https://www.rfc-editor.org/rfc/rfc7517#section-4.3
-	ALG     ALG           `json:"alg,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.4 and https://www.rfc-editor.org/rfc/rfc7518#section-4.1
+	KTY     Kty           `json:"kty,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.1
+	USE     Use           `json:"use,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.2
+	KEYOPS  []KeyOp      `json:"key_ops,omitempty"`  // https://www.rfc-editor.org/rfc/rfc7517#section-4.3
+	ALG     Alg           `json:"alg,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.4 and https://www.rfc-editor.org/rfc/rfc7518#section-4.1
 	KID     string        `json:"kid,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.5
 	X5U     string        `json:"x5u,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.6
 	X5C     []string      `json:"x5c,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.7
 	X5T     string        `json:"x5t,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.8
 	X5TS256 string        `json:"x5t#S256,omitempty"` // https://www.rfc-editor.org/rfc/rfc7517#section-4.9
-	CRV     CRV           `json:"crv,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.1 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
+	CRV     Crv           `json:"crv,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.1 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
 	X       string        `json:"x,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.2 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
 	Y       string        `json:"y,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.3
 	D       string        `json:"d,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.1 and https://www.rfc-editor.org/rfc/rfc7518#section-6.2.2.1 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
@@ -72,7 +54,7 @@ type JWKMarshal struct {
 	DP      string        `json:"dp,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.4
 	DQ      string        `json:"dq,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.5
 	QI      string        `json:"qi,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.6
-	OTH     []OtherPrimes `json:"oth,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
+	OTH     []OtherPrime `json:"oth,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
 	K       string        `json:"k,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.4.1
 	PUB     string        `json:"pub,omitempty"`      // https://www.rfc-editor.org/rfc/rfc9964#section-3
 	PRIV    string        `json:"priv,omitempty"`     // https://www.rfc-editor.org/rfc/rfc9964#section-3
@@ -83,43 +65,42 @@ type JWKSMarshal struct {
 	Keys []JWKMarshal `json:"keys"`
 }
 
-// JWKSlice converts the JWKSMarshal to a []JWK.
+// JWKSlice converts the JWKSMarshal to a []JWK, validating each key with the given options.
 //
-// Keys that return ErrUnsupportedKey, such as an unknown key type or an unsupported curve, are skipped, the same as
-// the HTTP client does by default. RFC 7517 Section 5 says to ignore JWKs whose key type is not understood. Any other
-// error is returned.
-func (j JWKSMarshal) JWKSlice() ([]JWK, error) {
-	slice := make([]JWK, 0, len(j.Keys))
-	for _, key := range j.Keys {
-		marshalOptions := JWKMarshalOptions{
-			Private: true,
-		}
-		jwk, err := keyUnmarshal(key, marshalOptions, JWKValidateOptions{})
-		switch {
-		case errors.Is(err, ErrUnsupportedKey):
+// A key that cannot be used is skipped, as RFC 7517 Section 5 says to ignore JWKs whose key type is not understood, that
+// are missing required members, or whose values are out of the supported ranges. The keys returned are always the ones
+// that were not skipped. When any key is skipped, the error is a *SkippedKeysError naming each one, and errors.Is(err,
+// ErrSkippedKey) is true. No other error is returned, so a caller that tolerates skipped keys can ignore it.
+func (j JWKSMarshal) JWKSlice(marshalOptions JWKMarshalOptions, validateOptions JWKValidateOptions) ([]JWK, error) {
+	keys := make([]JWK, 0, len(j.Keys))
+	var skipped []*SkippedKeyError
+	for i, marshal := range j.Keys {
+		jwk, err := NewJWKFromMarshal(marshal, marshalOptions, validateOptions)
+		if err != nil {
+			skipped = append(skipped, &SkippedKeyError{Index: i, KID: marshal.KID, Err: err})
 			continue
-		case err != nil:
-			return nil, fmt.Errorf("failed to unmarshal JWK: %w", err)
 		}
-		slice = append(slice, jwk)
+		keys = append(keys, jwk)
 	}
-	return slice, nil
+	if len(skipped) > 0 {
+		return keys, &SkippedKeysError{Keys: skipped}
+	}
+	return keys, nil
 }
 
-// ToStorage converts the JWKSMarshal to a Storage. Unsupported keys are skipped, see JWKSlice.
-func (j JWKSMarshal) ToStorage() (Storage, error) {
-	m := NewMemoryStorage()
-	jwks, err := j.JWKSlice()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create a slice of JWK from JWKSMarshal: %w", err)
+// ToSet converts the JWKSMarshal to a Set. Keys are validated and skipped as JWKSlice does, with the same error.
+func (j JWKSMarshal) ToSet(marshalOptions JWKMarshalOptions, validateOptions JWKValidateOptions) (*Set, error) {
+	keys, err := j.JWKSlice(marshalOptions, validateOptions)
+	return NewSet(keys...), err
+}
+
+// MarshalJSON marshals the JWK Set with a "keys" array even when it holds no keys, as RFC 7517 Section 5 requires.
+func (j JWKSMarshal) MarshalJSON() ([]byte, error) {
+	type jwksMarshal JWKSMarshal
+	if j.Keys == nil {
+		j.Keys = []JWKMarshal{}
 	}
-	for _, jwk := range jwks {
-		err = m.KeyWrite(context.Background(), jwk)
-		if err != nil {
-			return nil, fmt.Errorf("failed to write JWK to storage: %w", err)
-		}
-	}
-	return m, nil
+	return json.Marshal(jwksMarshal(j))
 }
 
 func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
@@ -149,7 +130,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			return JWKMarshal{}, err
 		}
 		pub := key.PublicKey
-		m.CRV = CRV(pub.Curve.Params().Name)
+		m.CRV = Crv(pub.Curve.Params().Name)
 		l := uint(pub.Curve.Params().BitSize / 8)
 		if pub.Curve.Params().BitSize%8 != 0 {
 			l++
@@ -172,7 +153,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		if key.Curve.Params().BitSize%8 != 0 {
 			l++
 		}
-		m.CRV = CRV(key.Curve.Params().Name)
+		m.CRV = Crv(key.Curve.Params().Name)
 		m.X = bigIntToBase64RawURL(key.X, l)
 		m.Y = bigIntToBase64RawURL(key.Y, l)
 		m.KTY = KtyEC
@@ -214,9 +195,9 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			m.DQ = bigIntToBase64RawURL(key.Precomputed.Dq, 0)
 			m.QI = bigIntToBase64RawURL(key.Precomputed.Qinv, 0)
 			if len(key.Precomputed.CRTValues) > 0 {
-				m.OTH = make([]OtherPrimes, len(key.Precomputed.CRTValues))
+				m.OTH = make([]OtherPrime, len(key.Precomputed.CRTValues))
 				for i := 0; i < len(key.Precomputed.CRTValues); i++ {
-					m.OTH[i] = OtherPrimes{
+					m.OTH[i] = OtherPrime{
 						D: bigIntToBase64RawURL(key.Precomputed.CRTValues[i].Exp, 0),
 						T: bigIntToBase64RawURL(key.Precomputed.CRTValues[i].Coeff, 0),
 						R: bigIntToBase64RawURL(key.Primes[i+2], 0),
@@ -672,7 +653,7 @@ func ecdhPublicMarshal(m *JWKMarshal, key *ecdh.PublicKey) error {
 
 // ed25519ALG keeps Ed25519 when it is asked for and otherwise gives EdDSA, the default for compatibility with verifiers
 // that predate RFC 9864.
-func ed25519ALG(alg ALG) ALG {
+func ed25519ALG(alg Alg) Alg {
 	if alg == AlgEd25519 {
 		return AlgEd25519
 	}
@@ -681,7 +662,7 @@ func ed25519ALG(alg ALG) ALG {
 
 // keyALG returns the alg for a key whose type fixes it, or the given alg for any other key. An Ed25519 key takes EdDSA
 // or Ed25519, and an ML-DSA key takes the alg of its parameter set.
-func keyALG(key any, alg ALG) (ALG, error) {
+func keyALG(key any, alg Alg) (Alg, error) {
 	switch key.(type) {
 	case ed25519.PrivateKey, ed25519.PublicKey:
 		if alg != "" && alg != AlgEdDSA && alg != AlgEd25519 {

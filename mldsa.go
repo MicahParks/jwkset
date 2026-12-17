@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-func mldsaParameters(alg ALG) (mldsa.Parameters, bool) {
+func mldsaParameters(alg Alg) (mldsa.Parameters, bool) {
 	switch alg {
 	case AlgMLDSA44:
 		return mldsa.MLDSA44(), true
@@ -41,7 +41,7 @@ func mldsaPublic(key any) (*mldsa.PublicKey, bool) {
 }
 
 // mldsaALG returns the alg of an ML-DSA key and whether key is one. The alg is empty for a nil or zero key.
-func mldsaALG(key any) (ALG, bool) {
+func mldsaALG(key any) (Alg, bool) {
 	pub, ok := mldsaPublic(key)
 	if !ok || pub == nil {
 		return "", ok
