@@ -44,10 +44,9 @@ type HTTPOptions struct {
 	// RequireAllKeys makes a fetch fail when any key in the JWK Set is skipped. When false, the keys that were not
 	// skipped are used and the skipped ones are reported in Fetched.Skipped.
 	RequireAllKeys bool
-	// MarshalOptions are the options each key is read with. Nil means jwkset.JWKMarshalOptions{Private: true}, which
-	// reads private and symmetric key material, so "oct" keys load for HMAC. With Private false, only public key
-	// material is read and "oct" keys are skipped. HTTP copies the value, so a later change to it has no effect.
-	MarshalOptions *jwkset.JWKMarshalOptions
+	// MarshalOptions are the options each key is read with. The zero value reads public key material only, so "oct"
+	// keys are skipped. Private reads private and symmetric key material too, so "oct" keys load for HMAC.
+	MarshalOptions jwkset.JWKMarshalOptions
 	// ValidateOptions are the options each key is validated with.
 	ValidateOptions jwkset.JWKValidateOptions
 }
@@ -104,10 +103,6 @@ func HTTP(rawURL string, o HTTPOptions) (Source, error) {
 	if o.MaxBytes == 0 {
 		o.MaxBytes = defaultMaxBytes
 	}
-	marshalOptions := jwkset.JWKMarshalOptions{Private: true}
-	if o.MarshalOptions != nil {
-		marshalOptions = *o.MarshalOptions
-	}
 	return &httpSource{
 		client:          o.Client,
 		request:         request,
@@ -115,7 +110,7 @@ func HTTP(rawURL string, o HTTPOptions) (Source, error) {
 		expectedStatus:  o.ExpectedStatus,
 		maxBytes:        o.MaxBytes,
 		requireAllKeys:  o.RequireAllKeys,
-		marshalOptions:  marshalOptions,
+		marshalOptions:  o.MarshalOptions,
 		validateOptions: o.ValidateOptions,
 	}, nil
 }

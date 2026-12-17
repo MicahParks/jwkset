@@ -148,7 +148,6 @@ func TestHTTPOptionsDefaults(t *testing.T) {
 			method:         http.MethodGet,
 			expectedStatus: http.StatusOK,
 			maxBytes:       1 << 20,
-			private:        true,
 		},
 		"Custom": {
 			options: HTTPOptions{
@@ -157,7 +156,7 @@ func TestHTTPOptionsDefaults(t *testing.T) {
 				ExpectedStatus:  http.StatusNonAuthoritativeInfo,
 				MaxBytes:        10,
 				RequireAllKeys:  true,
-				MarshalOptions:  &jwkset.JWKMarshalOptions{Private: false},
+				MarshalOptions:  jwkset.JWKMarshalOptions{Private: true},
 				ValidateOptions: jwkset.JWKValidateOptions{SkipAll: true},
 			},
 			client:         custom,
@@ -165,6 +164,7 @@ func TestHTTPOptionsDefaults(t *testing.T) {
 			expectedStatus: http.StatusNonAuthoritativeInfo,
 			maxBytes:       10,
 			requireAllKeys: true,
+			private:        true,
 			skipAll:        true,
 		},
 		"NoLimit": {
@@ -173,7 +173,6 @@ func TestHTTPOptionsDefaults(t *testing.T) {
 			method:         http.MethodGet,
 			expectedStatus: http.StatusOK,
 			maxBytes:       -1,
-			private:        true,
 		},
 	}
 	for name, tc := range testCases {
@@ -211,23 +210,6 @@ func TestHTTPOptionsDefaults(t *testing.T) {
 				t.Fatalf("Unexpected Accept header %q.", got)
 			}
 		})
-	}
-}
-
-func TestHTTPMarshalOptionsCopied(t *testing.T) {
-	server, _ := newJWKSServer(t, http.StatusOK, nil, jwksMixed)
-	options := &jwkset.JWKMarshalOptions{Private: false}
-	src, err := HTTP(server.URL, HTTPOptions{MarshalOptions: options})
-	if err != nil {
-		t.Fatalf("Failed to create source. %s", err)
-	}
-	options.Private = true
-	fetched, err := src.Fetch(context.Background())
-	if err != nil {
-		t.Fatalf("Failed to fetch. %s", err)
-	}
-	if got := kids(fetched.Keys); !slices.Equal(got, []string{"ed-1"}) {
-		t.Fatalf("Expected only the public key, got %v.", got)
 	}
 }
 
@@ -329,8 +311,8 @@ func TestHTTPFetch(t *testing.T) {
 		"SkippedReported": {
 			status:  http.StatusOK,
 			body:    jwksMixed,
-			kids:    []string{"ed-1", "hmac"},
-			skipped: []string{"ed448"},
+			kids:    []string{"ed-1"},
+			skipped: []string{"hmac", "ed448"},
 		},
 		"SkippedRequired": {
 			status:    http.StatusOK,
@@ -339,17 +321,10 @@ func TestHTTPFetch(t *testing.T) {
 			err:       jwkset.ErrSkippedKey,
 			errSubstr: "invalid JWK Set",
 		},
-		"SymmetricPublicOnly": {
-			status:  http.StatusOK,
-			body:    jwksMixed,
-			options: HTTPOptions{MarshalOptions: &jwkset.JWKMarshalOptions{Private: false}},
-			kids:    []string{"ed-1"},
-			skipped: []string{"hmac", "ed448"},
-		},
 		"SymmetricPrivate": {
 			status:  http.StatusOK,
 			body:    jwksMixed,
-			options: HTTPOptions{MarshalOptions: &jwkset.JWKMarshalOptions{Private: true}},
+			options: HTTPOptions{MarshalOptions: jwkset.JWKMarshalOptions{Private: true}},
 			kids:    []string{"ed-1", "hmac"},
 			skipped: []string{"ed448"},
 		},

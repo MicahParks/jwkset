@@ -19,7 +19,7 @@ go get github.com/MicahParks/jwkset/jwksclient
 
 ## Usage
 
-Read keys from JWK Set URLs, logging refresh errors to `slog.Default`:
+Read keys from JWK Set URLs, logging failed fetches and skipped keys to `slog.Default`:
 
 ```go
 client, err := jwksclient.NewDefault(ctx, "https://example.com/.well-known/jwks.json")
@@ -60,7 +60,8 @@ client, err := jwksclient.New(ctx, jwksclient.Options{
 ## Behavior
 
 * **One cache per source.** A successful fetch replaces the source's keys; a failed one keeps the last good keys. A
-  source whose first fetch fails does not stop `New`: it is retried in the background.
+  source whose first fetch fails does not stop `New`: it is retried in the background. Set `Options.RequireFirstFetch`
+  to make `New` return that failure instead.
 * **Refresh schedule.** Each source is fetched again after its `Fetched.MaxAge`, held between one minute and
   `Options.RefreshInterval` (default one hour), or after `RefreshInterval` when it reports none. A failed fetch is retried
   after 10 seconds, doubling with each failure in a row, with jitter, up to `RefreshInterval`.
@@ -73,9 +74,10 @@ client, err := jwksclient.New(ctx, jwksclient.Options{
   describes for a signer that rotated its keys. That refresh starts at most once per `Options.RefreshUnknownKIDMin`
   (default five minutes; negative turns it off). Callers that miss at the same time share it, a source already being
   fetched is not fetched twice, and a caller that misses within the interval gets `jwkset.ErrKeyNotFound` at once.
-* **Skipped keys.** An HTTP source reads keys with `jwkset.JWKMarshalOptions{Private: true}` unless
-  `HTTPOptions.MarshalOptions` says otherwise, so symmetric `oct` keys load for HMAC. A key that cannot be used is
-  skipped and passed to `Options.RefreshErrorHandler` on every fetch; drop those with
-  `errors.Is(err, jwkset.ErrSkippedKey)`, or set `HTTPOptions.RequireAllKeys` to fail the fetch instead.
+* **Skipped keys.** An HTTP source reads public key material only, so symmetric `oct` keys are skipped. Set
+  `HTTPOptions.MarshalOptions.Private` to read private and symmetric key material, such as `oct` keys for HMAC. A key
+  that cannot be used is skipped and passed to `Options.RefreshErrorHandler` on every fetch; drop those with
+  `errors.Is(err, jwkset.ErrSkippedKey)`, or set `HTTPOptions.RequireAllKeys` to fail the fetch instead. `NewDefault`
+  logs them at the warn level and failed fetches at the error level.
 * **Limits.** An HTTP response body over `HTTPOptions.MaxBytes` (default 1 MiB) fails the fetch, as does a status other
   than `HTTPOptions.ExpectedStatus` (default 200). Each fetch is bounded by `Options.FetchTimeout` (default one minute).

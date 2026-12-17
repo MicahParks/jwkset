@@ -39,6 +39,9 @@ type Options struct {
 	// jwkset.ErrSkippedKey. It is called from background goroutines, possibly at once for different sources, and not
 	// after the Client's context ends. Nil drops the errors.
 	RefreshErrorHandler func(ctx context.Context, err error)
+	// RequireFirstFetch makes New fail when the first fetch of any source fails, returning the failed fetches' errors
+	// joined, rather than passing them to RefreshErrorHandler and retrying them in the background.
+	RequireFirstFetch bool
 }
 
 // Client reads keys from the caches of its sources, which it refreshes in the background until the context given to
@@ -50,6 +53,7 @@ type Client struct {
 	refreshUnknownKIDMin time.Duration
 	fetchTimeout         time.Duration
 	errorHandler         func(ctx context.Context, err error)
+	holdFailures         bool
 	clock                clock
 	jitter               func() float64
 	wg                   sync.WaitGroup
@@ -63,13 +67,15 @@ var _ jwkset.KeyReader = (*Client)(nil)
 
 // New returns a Client for the given options, or an error wrapping jwkset.ErrOptions if they are invalid. It returns
 // after the first fetch of every source, which run at once. A source whose first fetch fails is retried in the
-// background; until it succeeds, KeyRead finds none of that source's keys. The background refreshes end when ctx does.
+// background; until it succeeds, KeyRead finds none of that source's keys. With Options.RequireFirstFetch, New returns
+// the failure instead. The background refreshes end when ctx does.
 func New(ctx context.Context, o Options) (*Client, error) {
 	return newClient(ctx, o, realClock{}, rand.Float64)
 }
 
-// NewDefault returns a Client for HTTP sources at the given URLs, each with the default HTTPOptions, that logs refresh
-// errors to slog.Default at the error level with the error and the source's URL.
+// NewDefault returns a Client for HTTP sources at the given URLs, each with the default HTTPOptions. It logs failed
+// fetches to slog.Default at the error level and skipped keys at the warn level, each with the error and the source's
+// URL.
 func NewDefault(ctx context.Context, urls ...string) (*Client, error) {
 	sources := make([]Source, len(urls))
 	for i, u := range urls {
@@ -82,6 +88,13 @@ func NewDefault(ctx context.Context, urls ...string) (*Client, error) {
 	return New(ctx, Options{
 		Sources: sources,
 		RefreshErrorHandler: func(ctx context.Context, err error) {
+			if errors.Is(err, jwkset.ErrSkippedKey) {
+				slog.Default().WarnContext(ctx, "Skipped keys in JWK Set.",
+					"error", err,
+					"url", sourceURL(err),
+				)
+				return
+			}
 			slog.Default().ErrorContext(ctx, "Failed to refresh JWK Set.",
 				"error", err,
 				"url", sourceURL(err),
@@ -126,7 +139,13 @@ func newClient(ctx context.Context, o Options, clk clock, jitter func() float64)
 		}
 		c.sources[i] = s
 	}
-	_ = c.refreshAll().wait(context.Background())
+	// The first fetches' failures go to New's caller instead of the handler when they fail New.
+	c.holdFailures = o.RequireFirstFetch
+	err := c.refreshAll().wait(context.Background())
+	if err != nil && o.RequireFirstFetch {
+		return nil, fmt.Errorf("first fetch failed: %w", err)
+	}
+	c.holdFailures = false
 	for _, s := range c.sources {
 		// Each first fetch left a wake-up that the scheduler, which starts after them, must not see.
 		<-s.wake
@@ -289,7 +308,7 @@ func (s *source) run(cl *call) {
 	now := s.c.clock.now()
 	s.mux.Lock()
 	if err == nil {
-		s.cache.KeyReplaceAll(fetched.Keys)
+		s.cache.KeyReplaceAll(fetched.Keys...)
 		s.failures = 0
 		s.due = now.Add(s.c.successDelay(fetched.MaxAge))
 	} else {
@@ -304,7 +323,9 @@ func (s *source) run(cl *call) {
 	}
 	if err != nil {
 		cl.err = &sourceError{index: s.index, url: s.url, err: err}
-		s.c.report(cl.err)
+		if !s.c.holdFailures {
+			s.c.report(cl.err)
+		}
 	} else if fetched.Skipped != nil {
 		s.c.report(&sourceError{index: s.index, url: s.url, err: fetched.Skipped})
 	}

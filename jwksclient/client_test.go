@@ -568,6 +568,62 @@ func TestFirstFetchFailureRecovers(t *testing.T) {
 	}
 }
 
+func TestRequireFirstFetch(t *testing.T) {
+	testCases := map[string]struct {
+		results []result
+		failed  []int
+	}{
+		"AllSucceed": {
+			results: []result{{fetched: Fetched{Keys: []jwkset.JWK{newTestJWK(t, "a", "a")}}}, {}},
+		},
+		"OneFails": {
+			results: []result{{fetched: Fetched{Keys: []jwkset.JWK{newTestJWK(t, "a", "a")}}}, {err: errBoom}},
+			failed:  []int{1},
+		},
+		"AllFail": {
+			results: []result{{err: errBoom}, {err: errBoom}},
+			failed:  []int{0, 1},
+		},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			sources := make([]Source, len(tc.results))
+			for i, r := range tc.results {
+				src := newScriptSource()
+				src.results <- r
+				sources[i] = src
+			}
+			recorder := &errorRecorder{}
+			o := Options{
+				Sources:             sources,
+				RefreshErrorHandler: recorder.handle,
+				RequireFirstFetch:   true,
+			}
+			if len(tc.failed) == 0 {
+				c, _, _ := newTestClient(t, o)
+				if got := readAllKIDs(t, c); !slices.Equal(got, []string{"a"}) {
+					t.Fatalf("Expected [a], got %v.", got)
+				}
+				return
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c, err := newClient(ctx, o, newFakeClock(), func() float64 { return 0.5 })
+			if c != nil || !errors.Is(err, errBoom) {
+				t.Fatalf("Expected New to fail with the first fetch's error. %v", err)
+			}
+			for _, i := range tc.failed {
+				if !strings.Contains(err.Error(), fmt.Sprintf("source %d: boom", i)) {
+					t.Fatalf("Expected the error to name source %d. %s", i, err)
+				}
+			}
+			if errs := recorder.get(); len(errs) != 0 {
+				t.Fatalf("Expected the failures to go to New's caller only. %v", errs)
+			}
+		})
+	}
+}
+
 func TestBackoffSchedule(t *testing.T) {
 	ok := result{fetched: Fetched{Keys: []jwkset.JWK{newTestJWK(t, "a", "a")}}}
 	fail := result{err: errBoom}
@@ -915,25 +971,31 @@ func (h recordHandler) WithGroup(string) slog.Handler {
 
 func TestNewDefault(t *testing.T) {
 	testCases := map[string]struct {
-		status int
-		body   string
-		kids   []string
-		logged []error
-		substr string
+		status  int
+		body    string
+		kids    []string
+		level   slog.Level
+		message string
+		logged  []error
+		substr  string
 	}{
 		"OK": {
-			status: http.StatusOK,
-			body:   jwksMixed,
-			kids:   []string{"ed-1", "hmac"},
-			logged: []error{jwkset.ErrSkippedKey},
-			substr: "source 0: JWK skipped",
+			status:  http.StatusOK,
+			body:    jwksMixed,
+			kids:    []string{"ed-1"},
+			level:   slog.LevelWarn,
+			message: "Skipped keys in JWK Set.",
+			logged:  []error{jwkset.ErrSkippedKey},
+			substr:  "source 0: 2 JWKs skipped",
 		},
 		"ServerError": {
-			status: http.StatusServiceUnavailable,
-			body:   jwksEd25519,
-			kids:   []string{},
-			logged: []error{ErrHTTPStatus},
-			substr: "got 503, want 200",
+			status:  http.StatusServiceUnavailable,
+			body:    jwksEd25519,
+			kids:    []string{},
+			level:   slog.LevelError,
+			message: "Failed to refresh JWK Set.",
+			logged:  []error{ErrHTTPStatus},
+			substr:  "got 503, want 200",
 		},
 		"NothingSkipped": {
 			status: http.StatusOK,
@@ -972,7 +1034,7 @@ func TestNewDefault(t *testing.T) {
 				return
 			}
 			r := <-handler.records
-			if r.Level != slog.LevelError || r.Message != "Failed to refresh JWK Set." {
+			if r.Level != tc.level || r.Message != tc.message {
 				t.Fatalf("Unexpected record %s %q.", r.Level, r.Message)
 			}
 			attrs := make(map[string]slog.Value)

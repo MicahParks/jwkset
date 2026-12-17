@@ -20,7 +20,7 @@ func main() {
 	defer cancel()
 
 	// Set up the server.
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		log.Fatalf("Failed to generate key pair for server. Error: %s", err)
 	}
@@ -30,7 +30,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to create JWK for server. Error: %s", err)
 	}
-	rawJWKS, err := jwkset.NewSet(jwk).JSONPrivate()
+	rawJWKS, err := jwkset.NewSet(jwk).JSONPublic()
 	if err != nil {
 		log.Fatalf("Failed to get JWK Set for server. Error: %s", err)
 	}
@@ -52,7 +52,7 @@ func main() {
 	}
 
 	// Verify the key is correct. (Optional)
-	if !bytes.Equal(keys[0].Key().(ed25519.PrivateKey), priv) {
+	if !bytes.Equal(keys[0].Key().(ed25519.PublicKey), pub) {
 		log.Fatalf("JWK Set client returned the wrong key.")
 	}
 	println("The correct key was returned and is ready to be used from the JWK Set client.")
