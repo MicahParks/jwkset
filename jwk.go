@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math/big"
@@ -52,11 +53,13 @@ type JWKValidateOptions struct {
 	CheckX509ValidTime bool
 	// SkipAll is used to skip all validation.
 	SkipAll bool
-	// SkipKeyOps is used to skip validation of the key operations (key_ops).
+	// SkipKeyOps skips the key_ops checks of RFC 7517 Section 4.3: no duplicate values, and consistency with use.
+	// Values the IANA registry does not hold are always accepted.
 	SkipKeyOps bool
 	// SkipMetadata skips checking if the JWKMetadataOptions match the JWKMarshal.
 	SkipMetadata bool
-	// SkipUse is used to skip validation of the key use (use).
+	// SkipUse skips checking that use is consistent with key_ops, as RFC 7517 Section 4.3 requires. Values the IANA
+	// registry does not hold are always accepted.
 	SkipUse bool
 	// SkipX5UScheme is used to skip checking if the X5U URI scheme is https.
 	SkipX5UScheme bool
@@ -92,9 +95,15 @@ func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
 		return JWK{}, err
 	}
 	options.Metadata.ALG = alg
+	options.Metadata.KEYOPS = slices.Clone(options.Metadata.KEYOPS)
+	options.X509.X5C = slices.Clone(options.X509.X5C)
 	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
+	}
+	err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
+	if err != nil {
+		return JWK{}, fmt.Errorf("%w: %w", ErrOptions, err)
 	}
 	j := JWK{
 		key:     key,
@@ -146,11 +155,16 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 		return JWK{}, fmt.Errorf("%w: ALG in metadata does not match ALG in X.509 certificate: %w", ErrX509Mismatch, err)
 	}
 	options.Metadata.ALG = alg
+	options.Metadata.KEYOPS = slices.Clone(options.Metadata.KEYOPS)
+	options.X509.X5C = slices.Clone(options.X509.X5C)
 	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
 	}
-
+	err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
+	if err != nil {
+		return JWK{}, fmt.Errorf("%w: %w: %w", ErrX509Mismatch, ErrOptions, err)
+	}
 	j := JWK{
 		key:     key,
 		marshal: marshal,
@@ -168,14 +182,21 @@ func (j JWK) Key() any {
 	return j.key
 }
 
-// Marshal returns Go type that can be marshalled into JSON.
+// Marshal returns the JWK's JSON members. The result is a copy, so changing it does not change the JWK.
 func (j JWK) Marshal() JWKMarshal {
-	return j.marshal
+	m := j.marshal
+	m.KEYOPS = slices.Clone(m.KEYOPS)
+	m.X5C = slices.Clone(m.X5C)
+	m.OTH = slices.Clone(m.OTH)
+	return m
 }
 
-// X509 returns the X.509 certificate information for the JWK.
+// X509 returns the X.509 certificate information for the JWK. The slice is a copy, though the certificates it points
+// to are shared.
 func (j JWK) X509() JWKX509Options {
-	return j.options.X509
+	x := j.options.X509
+	x.X5C = slices.Clone(x.X5C)
+	return x
 }
 
 // Validate validates the JWK. The JWK is automatically validated when created from a function in this package.
@@ -187,14 +208,16 @@ func (j JWK) Validate() error {
 		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
 	}
 
-	if !j.options.Validate.SkipUse && !j.marshal.USE.IANARegistered() {
-		return fmt.Errorf("%w: invalid or unsupported key use %q", ErrJWKValidation, j.marshal.USE)
-	}
-
 	if !j.options.Validate.SkipKeyOps {
-		for _, o := range j.marshal.KEYOPS {
-			if !o.IANARegistered() {
-				return fmt.Errorf("%w: invalid or unsupported key_opt %q", ErrJWKValidation, o)
+		seen := make(map[KeyOp]bool, len(j.marshal.KEYOPS))
+		for _, op := range j.marshal.KEYOPS {
+			if seen[op] {
+				return fmt.Errorf("%w: duplicate key_ops value %q", ErrJWKValidation, op)
+			}
+			seen[op] = true
+			use, ok := keyOpUse[op]
+			if !j.options.Validate.SkipUse && ok && j.marshal.USE.IANARegistered() && use != j.marshal.USE {
+				return fmt.Errorf("%w: key_ops value %q is inconsistent with use %q", ErrJWKValidation, op, j.marshal.USE)
 			}
 		}
 	}
@@ -219,11 +242,6 @@ func (j JWK) Validate() error {
 		err := x509KeyMatch(j.key, cert)
 		if err != nil {
 			return err
-		}
-		if cert.PublicKeyAlgorithm == x509.Ed25519 {
-			if j.marshal.ALG != AlgEdDSA && j.marshal.ALG != AlgEd25519 {
-				return fmt.Errorf("%w: ALG in marshal does not match ALG in X.509 certificate", errors.Join(ErrJWKValidation, ErrX509Mismatch))
-			}
 		}
 		if j.options.Validate.CheckX509ValidTime {
 			now := time.Now()
@@ -402,14 +420,12 @@ func (j JWK) Thumbprint(h crypto.Hash) (string, error) {
 		return "", fmt.Errorf("%w: thumbprint for key type %q", ErrUnsupportedKey, m.KTY)
 	}
 
-	// Canonical JSON encoding with lexicographically sorted keys is required for thumbprint calculation. Update to
-	// json.MarshalWrite(out, data, json.Deterministic(true)) when using encoding/json/v2 in Go 1.27 or later.
-	encoded, err := json.Marshal(data)
+	// RFC 7638 Section 3 hashes the required members sorted by name, with no whitespace or escaping beyond JSON's.
+	out := h.New()
+	err = jsonv2.MarshalWrite(out, data, jsonv2.Deterministic(true))
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal JSON Web Key thumbprint members: %w", err)
 	}
-	out := h.New()
-	_, _ = out.Write(encoded)
 	return base64.RawURLEncoding.EncodeToString(out.Sum(nil)), nil
 }
 

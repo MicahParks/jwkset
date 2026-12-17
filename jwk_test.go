@@ -285,11 +285,14 @@ func TestJWK_Ed25519ALG(t *testing.T) {
 		want    Alg
 		wantErr error
 	}{
-		"Default":           {want: AlgEdDSA},
+		"Default":           {want: AlgEd25519},
 		"EdDSA":             {alg: AlgEdDSA, want: AlgEdDSA},
 		"Ed25519":           {alg: AlgEd25519, want: AlgEd25519},
+		"Ed448":             {alg: AlgEd448, wantErr: ErrOptions},
 		"Invalid":           {alg: AlgES256, wantErr: ErrOptions},
-		"X5CDefault":        {x5c: true, want: AlgEdDSA},
+		"Unregistered":      {alg: "custom", want: "custom"},
+		"X5CDefault":        {x5c: true, want: AlgEd25519},
+		"X5CEdDSA":          {alg: AlgEdDSA, x5c: true, want: AlgEdDSA},
 		"X5CEd25519":        {alg: AlgEd25519, x5c: true, want: AlgEd25519},
 		"X5CInvalid":        {alg: AlgES256, x5c: true, wantErr: ErrX509Mismatch},
 		"X5CInvalidOptions": {alg: AlgES256, x5c: true, wantErr: ErrOptions},
@@ -1017,7 +1020,7 @@ MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCBWnd6l8N32+I6jXDoK
 jsOkg/aU+erAgHwdw6sjsm3Qgg==
 -----END PRIVATE KEY-----`
 	edExpected = `{
-    "alg": "EdDSA",
+    "alg": "Ed25519",
     "kty": "OKP",
     "d": "tKqo1bnSif18g2hE0D7zPDNgSTKQKwBMEl2UvhJZ-bs",
     "crv": "Ed25519",

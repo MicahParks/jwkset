@@ -310,24 +310,16 @@ func TestMarshalECDSA(t *testing.T) {
 
 func TestUnmarshalECDSA(t *testing.T) {
 	checkUnmarshal := func(jwk JWK, options JWKMarshalOptions, original *ecdsa.PrivateKey) {
-		var public *ecdsa.PublicKey
 		if options.Private {
-			private := jwk.Key().(*ecdsa.PrivateKey)
-			if private.D.Cmp(original.D) != 0 {
-				t.Fatal(`Unmarshaled key parameter "d" does not match original key.`)
+			private, ok := jwk.Key().(*ecdsa.PrivateKey)
+			if !ok || !private.Equal(original) {
+				t.Fatal("Unmarshaled private key does not match original key.")
 			}
-			public = private.Public().(*ecdsa.PublicKey)
-		} else {
-			public = jwk.Key().(*ecdsa.PublicKey)
+			return
 		}
-		if public.Curve != original.PublicKey.Curve {
-			t.Fatal(`Unmarshaled key parameter "crv" does not match original key.`)
-		}
-		if public.X.Cmp(original.PublicKey.X) != 0 {
-			t.Fatal(`Unmarshaled key parameter "x" does not match original key.`)
-		}
-		if public.Y.Cmp(original.PublicKey.Y) != 0 {
-			t.Fatal(`Unmarshaled key parameter "y" does not match original key.`)
+		public, ok := jwk.Key().(*ecdsa.PublicKey)
+		if !ok || !public.Equal(&original.PublicKey) {
+			t.Fatal("Unmarshaled public key does not match original key.")
 		}
 	}
 
@@ -508,7 +500,7 @@ func TestUnmarshalECDSAInvalid(t *testing.T) {
 
 func TestMarshalEdDSA(t *testing.T) {
 	checkJWK := func(marshal JWKMarshal, options JWKOptions) {
-		if marshal.ALG != AlgEdDSA {
+		if marshal.ALG != AlgEd25519 {
 			t.Fatal(`Marshaled key parameter "alg" does not match original key.`)
 		}
 		if marshal.CRV != CrvEd25519 {

@@ -62,6 +62,23 @@ const (
 	AlgMLDSA65          Alg = "ML-DSA-65" // https://www.rfc-editor.org/rfc/rfc9964#section-5
 	AlgMLDSA87          Alg = "ML-DSA-87" // https://www.rfc-editor.org/rfc/rfc9964#section-5
 
+	// HPKE algs, from https://datatracker.ietf.org/doc/draft-ietf-jose-hpke-encrypt/ (registered by IANA ahead of its
+	// RFC number).
+	AlgHPKE0   Alg = "HPKE-0"
+	AlgHPKE1   Alg = "HPKE-1"
+	AlgHPKE2   Alg = "HPKE-2"
+	AlgHPKE3   Alg = "HPKE-3"
+	AlgHPKE4   Alg = "HPKE-4"
+	AlgHPKE5   Alg = "HPKE-5"
+	AlgHPKE6   Alg = "HPKE-6"
+	AlgHPKE7   Alg = "HPKE-7"
+	AlgHPKE0KE Alg = "HPKE-0-KE"
+	AlgHPKE1KE Alg = "HPKE-1-KE"
+	AlgHPKE2KE Alg = "HPKE-2-KE"
+	AlgHPKE3KE Alg = "HPKE-3-KE"
+	AlgHPKE5KE Alg = "HPKE-5-KE"
+	AlgHPKE7KE Alg = "HPKE-7-KE"
+
 	CrvP256      Crv = "P-256"
 	CrvP384      Crv = "P-384"
 	CrvP521      Crv = "P-521"
@@ -95,18 +112,23 @@ const (
 // https://www.rfc-editor.org/rfc/rfc7518#section-7.1
 type Alg string
 
+// IANARegistered reports whether the alg is in the IANA registry.
 func (alg Alg) IANARegistered() bool {
+	_, ok := algShapes[alg]
+	return ok
+}
+
+// IANADeprecated reports whether the IANA registry marks the alg Deprecated: none, RSA1_5, and EdDSA, which RFC 9864
+// replaces with Ed25519 and Ed448.
+func (alg Alg) IANADeprecated() bool {
 	switch alg {
-	case AlgHS256, AlgHS384, AlgHS512, AlgRS256, AlgRS384, AlgRS512, AlgES256, AlgES384, AlgES512, AlgPS256, AlgPS384,
-		AlgPS512, AlgNone, AlgRSA1_5, AlgRSAOAEP, AlgRSAOAEP256, AlgA128KW, AlgA192KW, AlgA256KW, AlgDir, AlgECDHES,
-		AlgECDHESA128KW, AlgECDHESA192KW, AlgECDHESA256KW, AlgA128GCMKW, AlgA192GCMKW, AlgA256GCMKW,
-		AlgPBES2HS256A128KW, AlgPBES2HS384A192KW, AlgPBES2HS512A256KW, AlgA128CBCHS256, AlgA192CBCHS384,
-		AlgA256CBCHS512, AlgA128GCM, AlgA192GCM, AlgA256GCM, AlgEdDSA, AlgRS1, AlgRSAOAEP384, AlgRSAOAEP512, AlgA128CBC,
-		AlgA192CBC, AlgA256CBC, AlgA128CTR, AlgA192CTR, AlgA256CTR, AlgHS1, AlgES256K, AlgEd25519, AlgEd448, AlgMLDSA44, AlgMLDSA65, AlgMLDSA87, "":
+	case AlgNone, AlgRSA1_5, AlgEdDSA:
 		return true
 	}
 	return false
 }
+
+// IANAProhibited reports whether the IANA registry marks the alg Prohibited for use with JOSE.
 func (alg Alg) IANAProhibited() bool {
 	switch alg {
 	case AlgRS1, AlgA128CBC, AlgA192CBC, AlgA256CBC, AlgA128CTR, AlgA192CTR, AlgA256CTR, AlgHS1:
@@ -114,6 +136,8 @@ func (alg Alg) IANAProhibited() bool {
 	}
 	return false
 }
+
+// String returns the alg as a string.
 func (alg Alg) String() string {
 	return string(alg)
 }
@@ -122,13 +146,16 @@ func (alg Alg) String() string {
 // mentioned in https://www.rfc-editor.org/rfc/rfc7518.html#section-6.2.1.1
 type Crv string
 
+// IANARegistered reports whether the curve is in the IANA registry.
 func (crv Crv) IANARegistered() bool {
 	switch crv {
-	case CrvP256, CrvP384, CrvP521, CrvEd25519, CrvEd448, CrvX25519, CrvX448, CrvSECP256K1, "":
+	case CrvP256, CrvP384, CrvP521, CrvEd25519, CrvEd448, CrvX25519, CrvX448, CrvSECP256K1:
 		return true
 	}
 	return false
 }
+
+// String returns the curve as a string.
 func (crv Crv) String() string {
 	return string(crv)
 }
@@ -137,6 +164,19 @@ func (crv Crv) String() string {
 // https://www.rfc-editor.org/rfc/rfc7517#section-4.3
 type KeyOp string
 
+// keyOpUse is the use each registered key operation belongs to, for the consistency RFC 7517 Section 4.3 requires.
+var keyOpUse = map[KeyOp]Use{
+	KeyOpSign:       UseSig,
+	KeyOpVerify:     UseSig,
+	KeyOpEncrypt:    UseEnc,
+	KeyOpDecrypt:    UseEnc,
+	KeyOpWrapKey:    UseEnc,
+	KeyOpUnwrapKey:  UseEnc,
+	KeyOpDeriveKey:  UseEnc,
+	KeyOpDeriveBits: UseEnc,
+}
+
+// IANARegistered reports whether the key operation is in the IANA registry.
 func (keyOp KeyOp) IANARegistered() bool {
 	switch keyOp {
 	case KeyOpSign, KeyOpVerify, KeyOpEncrypt, KeyOpDecrypt, KeyOpWrapKey, KeyOpUnwrapKey, KeyOpDeriveKey,
@@ -145,6 +185,8 @@ func (keyOp KeyOp) IANARegistered() bool {
 	}
 	return false
 }
+
+// String returns the key operation as a string.
 func (keyOp KeyOp) String() string {
 	return string(keyOp)
 }
@@ -153,6 +195,7 @@ func (keyOp KeyOp) String() string {
 // https://www.rfc-editor.org/rfc/rfc7517#section-4.1
 type Kty string
 
+// IANARegistered reports whether the key type is in the IANA registry.
 func (kty Kty) IANARegistered() bool {
 	switch kty {
 	case KtyAKP, KtyEC, KtyOKP, KtyRSA, KtyOct:
@@ -160,6 +203,8 @@ func (kty Kty) IANARegistered() bool {
 	}
 	return false
 }
+
+// String returns the key type as a string.
 func (kty Kty) String() string {
 	return string(kty)
 }
@@ -168,13 +213,16 @@ func (kty Kty) String() string {
 // https://www.rfc-editor.org/rfc/rfc7517#section-4.2
 type Use string
 
+// IANARegistered reports whether the use is in the IANA registry.
 func (use Use) IANARegistered() bool {
 	switch use {
-	case UseEnc, UseSig, "":
+	case UseEnc, UseSig:
 		return true
 	}
 	return false
 }
+
+// String returns the use as a string.
 func (use Use) String() string {
 	return string(use)
 }
