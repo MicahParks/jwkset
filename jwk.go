@@ -6,7 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"math/big"
@@ -432,12 +432,19 @@ func (j JWK) Thumbprint(h crypto.Hash) (string, error) {
 		return "", fmt.Errorf("%w: thumbprint for key type %q", ErrUnsupportedKey, m.KTY)
 	}
 
-	// RFC 7638 Section 3 hashes the required members sorted by name, with no whitespace or escaping beyond JSON's.
-	out := h.New()
-	err = jsonv2.MarshalWrite(out, data, jsonv2.Deterministic(true))
+	b, err := json.Marshal(data)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal JSON Web Key thumbprint members: %w", err)
 	}
+	// RFC 7638 Section 3's form, members sorted with no whitespace or escapes beyond JSON's, is RFC 8785's for these
+	// members, whose names are ASCII and whose values are strings.
+	canonical := jsontext.Value(b)
+	err = canonical.Canonicalize()
+	if err != nil {
+		return "", fmt.Errorf("failed to canonicalize JSON Web Key thumbprint members: %w", err)
+	}
+	out := h.New()
+	_, _ = out.Write(canonical)
 	return base64.RawURLEncoding.EncodeToString(out.Sum(nil)), nil
 }
 

@@ -82,12 +82,6 @@ func (s *Set) KeyReplaceAll(keys ...JWK) {
 	s.keys = slices.Clone(keys)
 }
 
-// JSON returns the JSON representation of the set, each key as it was created: with its private key material if it
-// was created with JWKMarshalOptions.Private. JSONPublic is the one to serve.
-func (s *Set) JSON() (json.RawMessage, error) {
-	return json.Marshal(s.Marshal())
-}
-
 // JSONPublic returns the JSON representation of the set's public keys. Symmetric keys are left out.
 func (s *Set) JSONPublic() (json.RawMessage, error) {
 	return s.JSONWithOptions(JWKMarshalOptions{})
@@ -106,16 +100,6 @@ func (s *Set) JSONWithOptions(marshalOptions JWKMarshalOptions) (json.RawMessage
 		return nil, err
 	}
 	return json.Marshal(jwks)
-}
-
-// Marshal returns the set as a type that can be marshaled into JSON, each key as it was created.
-func (s *Set) Marshal() JWKSMarshal {
-	keys := s.snapshot()
-	jwks := JWKSMarshal{Keys: make([]JWKMarshal, len(keys))}
-	for i, key := range keys {
-		jwks.Keys[i] = key.Marshal()
-	}
-	return jwks
 }
 
 // MarshalWithOptions returns the set as a type that can be marshaled into JSON, with the given options, which override

@@ -1288,8 +1288,8 @@ func TestUnmarshalECDSALenient(t *testing.T) {
 				t.Fatal("The public key read does not match the original.")
 			}
 
-			// Marshal gives the key as it was read, and writing it again gives the fixed size of RFC 7518 Section 6.2.1.2.
-			if NewSet(jwk).Marshal().Keys[0].X != m.X {
+			// JWK.Marshal gives the key as it was read, and writing it again gives the fixed size of RFC 7518 Section 6.2.1.2.
+			if jwk.Marshal().X != m.X {
 				t.Fatal("Marshal should give the key as it was read.")
 			}
 			written, err := NewSet(jwk).MarshalWithOptions(JWKMarshalOptions{})

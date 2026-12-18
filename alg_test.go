@@ -323,9 +323,12 @@ func TestX5CWithoutAlg(t *testing.T) {
 			if read.Marshal().ALG != "" {
 				t.Fatalf("Reading should not add an alg, got %q.", read.Marshal().ALG)
 			}
-			written := NewSet(read).Marshal().Keys[0]
-			if written.ALG != "" || len(written.X5C) != 1 {
-				t.Fatalf("Writing the JWK Set should keep the certificate and add no alg, got alg %q.", written.ALG)
+			written, err := NewSet(read).MarshalWithOptions(JWKMarshalOptions{})
+			if err != nil {
+				t.Fatalf("Failed to write the JWK Set. %s", err)
+			}
+			if written.Keys[0].ALG != "" || len(written.Keys[0].X5C) != 1 {
+				t.Fatalf("Writing the JWK Set should keep the certificate and add no alg, got alg %q.", written.Keys[0].ALG)
 			}
 		})
 	}
@@ -347,9 +350,13 @@ func TestReadKeepsAlg(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to read a JWK. %s", err)
 			}
-			for _, written := range NewSet(read).Marshal().Keys {
-				if written.ALG != alg {
-					t.Fatalf("Expected alg %q to be kept, got %q.", alg, written.ALG)
+			written, err := NewSet(read).MarshalWithOptions(JWKMarshalOptions{})
+			if err != nil {
+				t.Fatalf("Failed to write the JWK Set. %s", err)
+			}
+			for _, key := range written.Keys {
+				if key.ALG != alg {
+					t.Fatalf("Expected alg %q to be kept, got %q.", alg, key.ALG)
 				}
 			}
 		})

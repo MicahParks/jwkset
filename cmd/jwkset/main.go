@@ -107,7 +107,14 @@ func main() {
 		}
 	}
 
-	b, err := json.MarshalIndent(jwks.Marshal(), "", "  ")
+	marshal, err := jwks.MarshalWithOptions(jwkset.JWKMarshalOptions{Private: true})
+	if err != nil {
+		l.Error("Failed to marshal JWK Set.",
+			logErr, err,
+		)
+		os.Exit(1)
+	}
+	b, err := json.MarshalIndent(marshal, "", "  ")
 	if err != nil {
 		l.Error("Failed to marshal JSON.",
 			logErr, err,

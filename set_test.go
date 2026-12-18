@@ -116,7 +116,6 @@ func TestSetJSON(t *testing.T) {
 		marshal func() (json.RawMessage, error)
 		keys    int
 	}{
-		"JSON":        {marshal: set.JSON, keys: 1},
 		"JSONPublic":  {marshal: set.JSONPublic, keys: 0},
 		"JSONPrivate": {marshal: set.JSONPrivate, keys: 1},
 		"Empty":       {marshal: NewSet().JSONPublic, keys: 0},
@@ -183,7 +182,7 @@ func TestSetZeroValue(t *testing.T) {
 	if removed := set.KeyDelete(""); removed != 0 {
 		t.Fatalf("Deleting from an empty set should remove nothing, removed %d.", removed)
 	}
-	for name, marshal := range map[string]func() (json.RawMessage, error){"JSON": set.JSON, "JSONPublic": set.JSONPublic, "JSONPrivate": set.JSONPrivate} {
+	for name, marshal := range map[string]func() (json.RawMessage, error){"JSONPublic": set.JSONPublic, "JSONPrivate": set.JSONPrivate} {
 		raw, err := marshal()
 		if err != nil || string(raw) != `{"keys":[]}` {
 			t.Fatalf("%s of an empty set should be an empty keys array, got %s. %v", name, raw, err)
@@ -242,11 +241,6 @@ func TestSetJSONContents(t *testing.T) {
 		kids    []string
 		private map[string]bool
 	}{
-		"JSON": {
-			marshal: set.JSON,
-			kids:    []string{"rsa", "ec", "ed", "ed-private-built-public", "oct"},
-			private: map[string]bool{"rsa": true, "ec": true, "oct": true},
-		},
 		"JSONPublic": {
 			marshal: set.JSONPublic,
 			kids:    []string{"rsa", "ec", "ed", "ed-private-built-public"},
@@ -347,9 +341,8 @@ func TestSetConcurrentAll(t *testing.T) {
 					set.KeyDelete("a")
 				case 2:
 					_, _ = set.KeyReadAll(context.Background())
-					_ = set.Marshal()
+					_, _ = set.JSONPublic()
 				case 3:
-					_, _ = set.JSON()
 					_, _ = set.MarshalWithOptions(JWKMarshalOptions{Private: true})
 				}
 			}
