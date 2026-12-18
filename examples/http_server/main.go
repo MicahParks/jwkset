@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"log"
@@ -16,10 +15,9 @@ const (
 )
 
 func main() {
-	ctx := context.Background()
 	logger := log.New(os.Stdout, "", 0)
 
-	jwkSet := jwkset.NewMemoryStorage()
+	jwkSet := jwkset.NewSet()
 
 	// Create an RSA key.
 	key, err := rsa.GenerateKey(rand.Reader, 4096)
@@ -29,7 +27,7 @@ func main() {
 
 	// Create the JWK options.
 	metadata := jwkset.JWKMetadataOptions{
-		KID: "my-key-id", // Not technically required, but is required for JWK Set operations using this package.
+		KID: "my-key-id", // Optional, but verifiers find the key by its ID.
 	}
 	options := jwkset.JWKOptions{
 		Metadata: metadata,
@@ -41,22 +39,18 @@ func main() {
 		logger.Fatalf(logFmt, "Failed to create JWK from key.", err)
 	}
 
-	// Write the key to the JWK Set storage.
-	err = jwkSet.KeyWrite(ctx, jwk)
-	if err != nil {
-		logger.Fatalf(logFmt, "Failed to store RSA key.", err)
-	}
+	// Add the key to the JWK Set.
+	jwkSet.KeyAppend(jwk)
 
 	http.HandleFunc("/jwks.json", func(writer http.ResponseWriter, request *http.Request) {
-		// TODO Cache the JWK Set so storage isn't called for every request.
-		response, err := jwkSet.JSONPublic(request.Context())
+		response, err := jwkSet.JSONPublic()
 		if err != nil {
 			logger.Printf(logFmt, "Failed to get JWK Set JSON.", err)
 			writer.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 
-		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("Content-Type", "application/jwk-set+json")
 		_, _ = writer.Write(response)
 	})
 

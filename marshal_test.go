@@ -7,8 +7,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"reflect"
@@ -177,7 +179,7 @@ func TestMarshalECDHNIST(t *testing.T) {
 	tests := []struct {
 		name  string
 		ecdsa func(t *testing.T) *ecdsa.PrivateKey
-		crv   CRV
+		crv   Crv
 		d     string
 		x     string
 		y     string
@@ -247,7 +249,7 @@ func TestMarshalECDHInvalidKey(t *testing.T) {
 }
 
 func TestMarshalECDSA(t *testing.T) {
-	keyOps := []KEYOPS{KeyOpsSign, KeyOpsVerify}
+	keyOps := []KeyOp{KeyOpSign, KeyOpVerify}
 	checkMarshal := func(marshal JWKMarshal, options JWKOptions) {
 		if marshal.ALG != AlgES512 {
 			t.Fatal(`Marshaled parameter "alg" does not match original key.`)
@@ -309,24 +311,16 @@ func TestMarshalECDSA(t *testing.T) {
 
 func TestUnmarshalECDSA(t *testing.T) {
 	checkUnmarshal := func(jwk JWK, options JWKMarshalOptions, original *ecdsa.PrivateKey) {
-		var public *ecdsa.PublicKey
 		if options.Private {
-			private := jwk.Key().(*ecdsa.PrivateKey)
-			if private.D.Cmp(original.D) != 0 {
-				t.Fatal(`Unmarshaled key parameter "d" does not match original key.`)
+			private, ok := jwk.Key().(*ecdsa.PrivateKey)
+			if !ok || !private.Equal(original) {
+				t.Fatal("Unmarshaled private key does not match original key.")
 			}
-			public = private.Public().(*ecdsa.PublicKey)
-		} else {
-			public = jwk.Key().(*ecdsa.PublicKey)
+			return
 		}
-		if public.Curve != original.PublicKey.Curve {
-			t.Fatal(`Unmarshaled key parameter "crv" does not match original key.`)
-		}
-		if public.X.Cmp(original.PublicKey.X) != 0 {
-			t.Fatal(`Unmarshaled key parameter "x" does not match original key.`)
-		}
-		if public.Y.Cmp(original.PublicKey.Y) != 0 {
-			t.Fatal(`Unmarshaled key parameter "y" does not match original key.`)
+		public, ok := jwk.Key().(*ecdsa.PublicKey)
+		if !ok || !public.Equal(&original.PublicKey) {
+			t.Fatal("Unmarshaled public key does not match original key.")
 		}
 	}
 
@@ -399,10 +393,11 @@ func TestUnmarshalECDSA(t *testing.T) {
 }
 
 func TestMarshalECDSAInvalid(t *testing.T) {
+	// Invalid Go keys can only be built through the deprecated fields.
 	_, err := NewJWKFromKey(&ecdsa.PublicKey{
 		Curve: elliptic.P256(),
-		X:     new(big.Int).Lsh(big.NewInt(1), 300),
-		Y:     big.NewInt(2),
+		X:     new(big.Int).Lsh(big.NewInt(1), 300), //nolint:staticcheck // An invalid key.
+		Y:     big.NewInt(2),                        //nolint:staticcheck // An invalid key.
 	}, JWKOptions{})
 	if !errors.Is(err, ErrInvalidKey) {
 		t.Fatalf(`Should get ErrInvalidKey when parameter "x" is too large for the curve. %s`, err)
@@ -410,7 +405,7 @@ func TestMarshalECDSAInvalid(t *testing.T) {
 
 	private := makeECDSAP256(t)
 	public := private.PublicKey
-	public.Y = new(big.Int).Add(public.Y, big.NewInt(1))
+	public.Y = new(big.Int).Add(public.Y, big.NewInt(1)) //nolint:staticcheck // An invalid key.
 	_, err = NewJWKFromKey(&public, JWKOptions{})
 	if !errors.Is(err, ErrInvalidKey) {
 		t.Fatalf("Should get ErrInvalidKey when the point is not on the curve. %s", err)
@@ -424,14 +419,14 @@ func TestMarshalECDSAInvalid(t *testing.T) {
 	options := JWKOptions{}
 	options.Marshal.Private = true
 	private = makeECDSAP256(t)
-	private.D = private.PublicKey.Curve.Params().N
+	private.D = private.PublicKey.Curve.Params().N //nolint:staticcheck // An invalid key.
 	_, err = NewJWKFromKey(private, options)
 	if !errors.Is(err, ErrInvalidKey) {
 		t.Fatalf(`Should get ErrInvalidKey when parameter "d" is not less than the curve order. %s`, err)
 	}
 
 	private = makeECDSAP256(t)
-	private.D = nil
+	private.D = nil //nolint:staticcheck // An invalid key.
 	_, err = NewJWKFromKey(private, options)
 	if !errors.Is(err, ErrInvalidKey) {
 		t.Fatalf(`Should get ErrInvalidKey when parameter "d" is nil. %s`, err)
@@ -507,7 +502,7 @@ func TestUnmarshalECDSAInvalid(t *testing.T) {
 
 func TestMarshalEdDSA(t *testing.T) {
 	checkJWK := func(marshal JWKMarshal, options JWKOptions) {
-		if marshal.ALG != AlgEdDSA {
+		if marshal.ALG != AlgEd25519 {
 			t.Fatal(`Marshaled key parameter "alg" does not match original key.`)
 		}
 		if marshal.CRV != CrvEd25519 {
@@ -827,14 +822,6 @@ func TestMarshalRSAInvalid(t *testing.T) {
 		t.Fatal("Marshalling should not mutate the given key by precomputing it.")
 	}
 
-	badCRT := &rsa.PrivateKey{PublicKey: private.PublicKey, D: private.D, Primes: private.Primes}
-	badCRT.Precomputed = private.Precomputed
-	badCRT.Precomputed.CRTValues = private.Precomputed.CRTValues[:1]
-	jwk = newJWK(t, badCRT, options)
-	if !reflect.DeepEqual(jwk.Marshal(), precomputedMarshal) {
-		t.Fatal("Marshal of a key with incomplete CRT values should match the precomputed key's marshal.")
-	}
-
 	noD := &rsa.PrivateKey{PublicKey: private.PublicKey, Primes: private.Primes}
 	_, err := NewJWKFromKey(noD, options)
 	if !errors.Is(err, ErrInvalidKey) {
@@ -882,25 +869,11 @@ func TestUnmarshalRSA(t *testing.T) {
 			if private.Primes[1].Cmp(original.Primes[1]) != 0 {
 				t.Fatal(`Unmarshaled key parameter "q" does not match original key.`)
 			}
-			if private.Precomputed.Dp.Cmp(original.Precomputed.Dp) != 0 {
-				t.Fatal(`Unmarshaled key parameter "dp" does not match original key.`)
+			if !private.Equal(original) {
+				t.Fatal("Unmarshaled private key does not match original key.")
 			}
-			if private.Precomputed.Dq.Cmp(original.Precomputed.Dq) != 0 {
-				t.Fatal(`Unmarshaled key parameter "dq" does not match original key.`)
-			}
-			if private.Precomputed.Qinv.Cmp(original.Precomputed.Qinv) != 0 {
-				t.Fatal(`Unmarshaled key parameter "qi" does not match original key.`)
-			}
-			if len(private.Precomputed.CRTValues) != len(original.Precomputed.CRTValues) {
+			if !reflect.DeepEqual(newJWK(t, private, JWKOptions{Marshal: options}).Marshal().OTH, newJWK(t, original, JWKOptions{Marshal: options}).Marshal().OTH) {
 				t.Fatal(`Unmarshaled key parameter "oth" does not match original key.`)
-			}
-			for i, crt := range private.Precomputed.CRTValues {
-				if crt.Coeff.Cmp(original.Precomputed.CRTValues[i].Coeff) != 0 {
-					t.Fatal(`Unmarshaled key parameter "oth" coeff does not match original key.`)
-				}
-				if crt.Exp.Cmp(original.Precomputed.CRTValues[i].Exp) != 0 {
-					t.Fatal(`Unmarshaled key parameter "oth" exp does not match original key.`)
-				}
 			}
 			public = private.Public().(*rsa.PublicKey)
 		} else {
@@ -928,7 +901,7 @@ func TestUnmarshalRSA(t *testing.T) {
 		P:   rsa2048P,
 		Q:   rsa2048Q,
 		QI:  rsa2048QI,
-		OTH: []OtherPrimes{
+		OTH: []OtherPrime{
 			{
 				D: rsa2048OthD1,
 				R: rsa2048OthR1,
@@ -1070,39 +1043,82 @@ func TestUnmarshalUnsupported(t *testing.T) {
 	}
 }
 
-func TestJWKSMarshalSkipsUnsupported(t *testing.T) {
+func TestJWKSMarshalJWKSlice(t *testing.T) {
 	set := JWKSMarshal{
 		Keys: []JWKMarshal{
 			{KTY: "urn:example:future-kty", KID: "unknown-kty"},
 			{KTY: KtyOKP, CRV: CrvEd448, KID: "unsupported-curve", X: eddsaPublic},
 			{KTY: KtyOKP, CRV: CrvEd25519, KID: "supported", X: eddsaPublic},
+			{KTY: KtyOKP, CRV: CrvEd25519, X: "not base64url!"},
+			{KTY: KtyOKP, CRV: CrvEd25519, KID: "missing-x"},
 		},
 	}
 
-	jwks, err := set.JWKSlice()
-	if err != nil {
-		t.Fatalf("Unsupported keys should be skipped. %s", err)
+	keys, err := set.JWKSlice(JWKMarshalOptions{}, JWKValidateOptions{})
+	if len(keys) != 1 || keys[0].Marshal().KID != "supported" {
+		t.Fatalf("Expected only the supported key, got %d keys.", len(keys))
 	}
-	if len(jwks) != 1 || jwks[0].Marshal().KID != "supported" {
-		t.Fatalf("Expected only the supported key, got %d keys.", len(jwks))
+	if !errors.Is(err, ErrSkippedKey) {
+		t.Fatalf("Expected ErrSkippedKey. %v", err)
+	}
+	skipped, ok := errors.AsType[*SkippedKeysError](err)
+	if !ok {
+		t.Fatalf("Expected a *SkippedKeysError. %T", err)
+	}
+	expected := map[int]struct {
+		kid         string
+		unsupported bool
+	}{
+		0: {kid: "unknown-kty", unsupported: true},
+		1: {kid: "unsupported-curve", unsupported: true},
+		3: {kid: "", unsupported: false},
+		4: {kid: "missing-x", unsupported: false},
+	}
+	if len(skipped.Keys) != len(expected) {
+		t.Fatalf("Expected %d skipped keys, got %d.", len(expected), len(skipped.Keys))
+	}
+	for _, k := range skipped.Keys {
+		want, ok := expected[k.Index]
+		if !ok {
+			t.Fatalf("Unexpected skipped index %d.", k.Index)
+		}
+		if k.KID != want.kid {
+			t.Fatalf("Index %d: expected kid %q, got %q.", k.Index, want.kid, k.KID)
+		}
+		if errors.Is(k.Err, ErrUnsupportedKey) != want.unsupported {
+			t.Fatalf("Index %d: ErrUnsupportedKey should be %t. %s", k.Index, want.unsupported, k.Err)
+		}
 	}
 
-	store, err := set.ToStorage()
-	if err != nil {
-		t.Fatalf("Unsupported keys should be skipped. %s", err)
+	store, err := set.ToSet(JWKMarshalOptions{}, JWKValidateOptions{})
+	if !errors.Is(err, ErrSkippedKey) {
+		t.Fatalf("Expected ErrSkippedKey from ToSet. %v", err)
 	}
-	all, err := store.KeyReadAll(context.Background())
-	if err != nil {
-		t.Fatalf("Failed to read keys from storage. %s", err)
-	}
+	all, _ := store.KeyReadAll(context.Background())
 	if len(all) != 1 || all[0].Marshal().KID != "supported" {
-		t.Fatalf("Expected only the supported key in storage, got %d keys.", len(all))
+		t.Fatalf("Expected only the supported key in the set, got %d keys.", len(all))
 	}
 
-	set.Keys = append(set.Keys, JWKMarshal{KTY: KtyOKP, CRV: CrvEd25519, KID: "invalid", X: "not base64url!"})
-	_, err = set.JWKSlice()
-	if err == nil || errors.Is(err, ErrUnsupportedKey) {
-		t.Fatalf("An invalid key of a supported type should still return an error. %v", err)
+	keys, err = JWKSMarshal{Keys: set.Keys[2:3]}.JWKSlice(JWKMarshalOptions{}, JWKValidateOptions{})
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("A set with no skipped keys should return no error. %v", err)
+	}
+}
+
+func TestJWKSMarshalJSONEmpty(t *testing.T) {
+	for name, jwks := range map[string]JWKSMarshal{
+		"Nil":   {},
+		"Empty": {Keys: []JWKMarshal{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(jwks)
+			if err != nil {
+				t.Fatalf("Failed to marshal. %s", err)
+			}
+			if string(raw) != `{"keys":[]}` {
+				t.Fatalf("Expected an empty keys array, got %s.", raw)
+			}
+		})
 	}
 }
 
@@ -1119,75 +1135,31 @@ func makeECDHX25519Private(t *testing.T) *ecdh.PrivateKey {
 }
 
 func makeECDSAP256(t *testing.T) *ecdsa.PrivateKey {
-	d, err := base64.RawURLEncoding.DecodeString(ecdsaP256D)
-	if err != nil {
-		t.Fatalf("Failed to decode private key. %s", err)
-	}
-	x, err := base64.RawURLEncoding.DecodeString(ecdsaP256X)
-	if err != nil {
-		t.Fatalf("Failed to decode x coordinate. %s", err)
-	}
-	y, err := base64.RawURLEncoding.DecodeString(ecdsaP256Y)
-	if err != nil {
-		t.Fatalf("Failed to decode y coordinate. %s", err)
-	}
-	privateP256 := &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{
-			Curve: elliptic.P256(),
-			X:     new(big.Int).SetBytes(x),
-			Y:     new(big.Int).SetBytes(y),
-		},
-		D: new(big.Int).SetBytes(d),
-	}
-	return privateP256
+	return makeECDSA(t, elliptic.P256(), ecdsaP256D, ecdsaP256X, ecdsaP256Y)
 }
 
 func makeECDSAP384(t *testing.T) *ecdsa.PrivateKey {
-	d, err := base64.RawURLEncoding.DecodeString(ecdsaP384D)
-	if err != nil {
-		t.Fatalf("Failed to decode private key. %s", err)
-	}
-	x, err := base64.RawURLEncoding.DecodeString(ecdsaP384X)
-	if err != nil {
-		t.Fatalf("Failed to decode x coordinate. %s", err)
-	}
-	y, err := base64.RawURLEncoding.DecodeString(ecdsaP384Y)
-	if err != nil {
-		t.Fatalf("Failed to decode y coordinate. %s", err)
-	}
-	privateP256 := &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{
-			Curve: elliptic.P384(),
-			X:     new(big.Int).SetBytes(x),
-			Y:     new(big.Int).SetBytes(y),
-		},
-		D: new(big.Int).SetBytes(d),
-	}
-	return privateP256
+	return makeECDSA(t, elliptic.P384(), ecdsaP384D, ecdsaP384X, ecdsaP384Y)
 }
 
 func makeECDSAP521(t *testing.T) *ecdsa.PrivateKey {
-	d, err := base64.RawURLEncoding.DecodeString(ecdsaP521D)
+	return makeECDSA(t, elliptic.P521(), ecdsaP521D, ecdsaP521X, ecdsaP521Y)
+}
+
+func makeECDSA(t *testing.T, curve elliptic.Curve, d, x, y string) *ecdsa.PrivateKey {
+	private, err := ecdsa.ParseRawPrivateKey(curve, b64Bytes(t, d))
 	if err != nil {
-		t.Fatalf("Failed to decode private key. %s", err)
+		t.Fatalf("Failed to parse private key. %s", err)
 	}
-	x, err := base64.RawURLEncoding.DecodeString(ecdsaP521X)
+	point, err := private.PublicKey.Bytes()
 	if err != nil {
-		t.Fatalf("Failed to decode x coordinate. %s", err)
+		t.Fatalf("Failed to encode public key. %s", err)
 	}
-	y, err := base64.RawURLEncoding.DecodeString(ecdsaP521Y)
-	if err != nil {
-		t.Fatalf("Failed to decode y coordinate. %s", err)
+	want := append(append([]byte{4}, b64Bytes(t, x)...), b64Bytes(t, y)...)
+	if !bytes.Equal(point, want) {
+		t.Fatal("The fixture's public key does not match its private key.")
 	}
-	privateP256 := &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{
-			Curve: elliptic.P521(),
-			X:     new(big.Int).SetBytes(x),
-			Y:     new(big.Int).SetBytes(y),
-		},
-		D: new(big.Int).SetBytes(d),
-	}
-	return privateP256
+	return private
 }
 
 func makeEdDSA(t *testing.T) ed25519.PrivateKey {
@@ -1204,100 +1176,21 @@ func makeEdDSA(t *testing.T) ed25519.PrivateKey {
 }
 
 func makeRSA(t *testing.T) *rsa.PrivateKey {
-	d, err := base64.RawURLEncoding.DecodeString(rsa2048D)
-	if err != nil {
-		t.Fatalf(`Failed to decode "d" parameter. %s`, err)
-	}
-	dp, err := base64.RawURLEncoding.DecodeString(rsa2048DP)
-	if err != nil {
-		t.Fatalf(`Failed to decode "dp" parameter. %s`, err)
-	}
-	dq, err := base64.RawURLEncoding.DecodeString(rsa2048DQ)
-	if err != nil {
-		t.Fatalf(`Failed to decode "dq" parameter. %s`, err)
-	}
-	e, err := base64.RawURLEncoding.DecodeString(rsa2048E)
-	if err != nil {
-		t.Fatalf(`Failed to decode "e" parameter. %s`, err)
-	}
-	n, err := base64.RawURLEncoding.DecodeString(rsa2048N)
-	if err != nil {
-		t.Fatalf(`Failed to decode "n" parameter. %s`, err)
-	}
-	p, err := base64.RawURLEncoding.DecodeString(rsa2048P)
-	if err != nil {
-		t.Fatalf(`Failed to decode "p" parameter. %s`, err)
-	}
-	q, err := base64.RawURLEncoding.DecodeString(rsa2048Q)
-	if err != nil {
-		t.Fatalf(`Failed to decode "q" parameter. %s`, err)
-	}
-	qi, err := base64.RawURLEncoding.DecodeString(rsa2048QI)
-	if err != nil {
-		t.Fatalf(`Failed to decode "qi" parameter. %s`, err)
-	}
-	othD1, err := base64.RawURLEncoding.DecodeString(rsa2048OthD1)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othD1" parameter. %s`, err)
-	}
-	othR1, err := base64.RawURLEncoding.DecodeString(rsa2048OthR1)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othR1" parameter. %s`, err)
-	}
-	othT1, err := base64.RawURLEncoding.DecodeString(rsa2048OthT1)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othT1" parameter. %s`, err)
-	}
-	othD2, err := base64.RawURLEncoding.DecodeString(rsa2048OthD2)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othD2" parameter. %s`, err)
-	}
-	othR2, err := base64.RawURLEncoding.DecodeString(rsa2048OthR2)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othR2" parameter. %s`, err)
-	}
-	othT2, err := base64.RawURLEncoding.DecodeString(rsa2048OthT2)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othT2" parameter. %s`, err)
-	}
-	othD3, err := base64.RawURLEncoding.DecodeString(rsa2048OthD3)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othD3" parameter. %s`, err)
-	}
-	othR3, err := base64.RawURLEncoding.DecodeString(rsa2048OthR3)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othR3" parameter. %s`, err)
-	}
-	othT3, err := base64.RawURLEncoding.DecodeString(rsa2048OthT3)
-	if err != nil {
-		t.Fatalf(`Failed to decode "othT3" parameter. %s`, err)
+	b := func(s string) *big.Int {
+		return new(big.Int).SetBytes(b64Bytes(t, s))
 	}
 	private := &rsa.PrivateKey{
 		PublicKey: rsa.PublicKey{
-			N: new(big.Int).SetBytes(n),
-			E: int(new(big.Int).SetBytes(e).Int64()),
+			N: b(rsa2048N),
+			E: int(b(rsa2048E).Int64()),
 		},
-		D:      new(big.Int).SetBytes(d),
-		Primes: []*big.Int{new(big.Int).SetBytes(p), new(big.Int).SetBytes(q), new(big.Int).SetBytes(othR1), new(big.Int).SetBytes(othR2), new(big.Int).SetBytes(othR3)},
-		Precomputed: rsa.PrecomputedValues{
-			Dp:   new(big.Int).SetBytes(dp),
-			Dq:   new(big.Int).SetBytes(dq),
-			Qinv: new(big.Int).SetBytes(qi),
-			CRTValues: []rsa.CRTValue{
-				{
-					Exp:   new(big.Int).SetBytes(othD1),
-					Coeff: new(big.Int).SetBytes(othT1),
-				},
-				{
-					Exp:   new(big.Int).SetBytes(othD2),
-					Coeff: new(big.Int).SetBytes(othT2),
-				},
-				{
-					Exp:   new(big.Int).SetBytes(othD3),
-					Coeff: new(big.Int).SetBytes(othT3),
-				},
-			},
-		},
+		D:      b(rsa2048D),
+		Primes: []*big.Int{b(rsa2048P), b(rsa2048Q), b(rsa2048OthR1), b(rsa2048OthR2), b(rsa2048OthR3)},
+	}
+	private.Precompute()
+	err := private.Validate()
+	if err != nil {
+		t.Fatalf("Failed to validate RSA key. %s", err)
 	}
 	return private
 }
@@ -1315,4 +1208,472 @@ func newJWKFromMarshal(t *testing.T, marshal JWKMarshal, marshalOptions JWKMarsh
 		t.Fatalf("Failed to marshal key with correct options. %s", err)
 	}
 	return jwk
+}
+
+func b64Bytes(t *testing.T, s string) []byte {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		t.Fatalf("Failed to decode Base64URL. %s", err)
+	}
+	return b
+}
+
+func b64Strip(t *testing.T, s string) string {
+	return base64.RawURLEncoding.EncodeToString(bytes.TrimLeft(b64Bytes(t, s), "\x00"))
+}
+
+func b64Prepend(t *testing.T, s string, prefix ...byte) string {
+	return base64.RawURLEncoding.EncodeToString(append(prefix, b64Bytes(t, s)...))
+}
+
+// ecdsaWithLeadingZeros returns a P-521 key whose "x", "y", and "d" all start with a zero byte, the bytes some
+// producers drop. About one P-521 key in eight qualifies.
+func ecdsaWithLeadingZeros(t *testing.T) (*ecdsa.PrivateKey, JWKMarshal) {
+	for range 1000 {
+		key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+		if err != nil {
+			t.Fatalf("Failed to generate a P-521 key. %s", err)
+		}
+		m := newJWK(t, key, JWKOptions{Marshal: JWKMarshalOptions{Private: true}}).Marshal()
+		if b64Bytes(t, m.X)[0] == 0 && b64Bytes(t, m.Y)[0] == 0 && b64Bytes(t, m.D)[0] == 0 {
+			return key, m
+		}
+	}
+	t.Fatal("Failed to generate a P-521 key with leading zero bytes.")
+	return nil, JWKMarshal{}
+}
+
+func TestUnmarshalECDSALenient(t *testing.T) {
+	key, fixed := ecdsaWithLeadingZeros(t)
+	if len(b64Bytes(t, fixed.X)) != 66 || len(b64Bytes(t, fixed.D)) != 66 {
+		t.Fatal(`Marshaled P-521 "x" and "d" should be 66 bytes.`)
+	}
+
+	testCases := map[string]struct {
+		mutate func(m *JWKMarshal)
+	}{
+		"Fixed":    {mutate: func(m *JWKMarshal) {}},
+		"ShortX":   {mutate: func(m *JWKMarshal) { m.X = b64Strip(t, m.X) }},
+		"ShortY":   {mutate: func(m *JWKMarshal) { m.Y = b64Strip(t, m.Y) }},
+		"ShortD":   {mutate: func(m *JWKMarshal) { m.D = b64Strip(t, m.D) }},
+		"ShortAll": {mutate: func(m *JWKMarshal) { m.X, m.Y, m.D = b64Strip(t, m.X), b64Strip(t, m.Y), b64Strip(t, m.D) }},
+		"LongX":    {mutate: func(m *JWKMarshal) { m.X = b64Prepend(t, m.X, 0) }},
+		"LongY":    {mutate: func(m *JWKMarshal) { m.Y = b64Prepend(t, m.Y, 0, 0) }},
+		"LongD":    {mutate: func(m *JWKMarshal) { m.D = b64Prepend(t, m.D, 0) }},
+		"LongAll": {mutate: func(m *JWKMarshal) {
+			m.X, m.Y, m.D = b64Prepend(t, m.X, 0), b64Prepend(t, m.Y, 0), b64Prepend(t, m.D, 0, 0, 0)
+		}},
+		"Padded": {mutate: func(m *JWKMarshal) { m.X += "==" }},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			m := fixed
+			tc.mutate(&m)
+
+			jwk, err := NewJWKFromMarshal(m, JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+			if err != nil {
+				t.Fatalf("Failed to read the private key. %s", err)
+			}
+			private, ok := jwk.Key().(*ecdsa.PrivateKey)
+			if !ok || !private.Equal(key) {
+				t.Fatal("The private key read does not match the original.")
+			}
+
+			jwk, err = NewJWKFromMarshal(m, JWKMarshalOptions{}, JWKValidateOptions{})
+			if err != nil {
+				t.Fatalf("Failed to read the public key. %s", err)
+			}
+			public, ok := jwk.Key().(*ecdsa.PublicKey)
+			if !ok || !public.Equal(&key.PublicKey) {
+				t.Fatal("The public key read does not match the original.")
+			}
+
+			// JWK.Marshal gives the key as it was read, and writing it again gives the fixed size of RFC 7518 Section 6.2.1.2.
+			if jwk.Marshal().X != m.X {
+				t.Fatal("Marshal should give the key as it was read.")
+			}
+			written, err := NewSet(jwk).MarshalWithOptions(JWKMarshalOptions{})
+			if err != nil {
+				t.Fatalf("Failed to write the JWK Set. %s", err)
+			}
+			if written.Keys[0].X != fixed.X || written.Keys[0].Y != fixed.Y {
+				t.Fatal("The public key written does not have the fixed size.")
+			}
+
+			if name == "Fixed" {
+				return
+			}
+			_, err = NewJWKFromMarshal(m, JWKMarshalOptions{Private: true}, JWKValidateOptions{StrictPadding: true})
+			if err == nil {
+				t.Fatal("StrictPadding should refuse a value that is not the fixed size.")
+			}
+		})
+	}
+}
+
+func TestUnmarshalECDSAInvalidSize(t *testing.T) {
+	_, fixed := ecdsaWithLeadingZeros(t)
+	testCases := map[string]struct {
+		mutate func(m *JWKMarshal)
+	}{
+		"LongXNonzero": {mutate: func(m *JWKMarshal) { m.X = b64Prepend(t, m.X, 1) }},
+		"LongYNonzero": {mutate: func(m *JWKMarshal) { m.Y = b64Prepend(t, m.Y, 0, 1) }},
+		"LongDNonzero": {mutate: func(m *JWKMarshal) { m.D = b64Prepend(t, m.D, 0x80) }},
+		"ZeroD":        {mutate: func(m *JWKMarshal) { m.D = base64.RawURLEncoding.EncodeToString(make([]byte, 66)) }},
+		"OrderD":       {mutate: func(m *JWKMarshal) { m.D = base64.RawURLEncoding.EncodeToString(elliptic.P521().Params().N.Bytes()) }},
+		"ZeroX":        {mutate: func(m *JWKMarshal) { m.X = base64.RawURLEncoding.EncodeToString(make([]byte, 66)) }},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			m := fixed
+			tc.mutate(&m)
+			_, err := NewJWKFromMarshal(m, JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+			if !errors.Is(err, ErrKeyUnmarshalParameter) || !errors.Is(err, ErrInvalidKey) {
+				t.Fatalf("Should get ErrKeyUnmarshalParameter and ErrInvalidKey. %v", err)
+			}
+			if errors.Is(err, ErrUnsupportedKey) {
+				t.Fatal("An invalid key should not be reported as unsupported.")
+			}
+		})
+	}
+}
+
+func TestUnmarshalKeyMismatch(t *testing.T) {
+	ecB, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate a P-256 key. %s", err)
+	}
+	_, edB, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate an Ed25519 key. %s", err)
+	}
+	xB, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate an X25519 key. %s", err)
+	}
+	private := JWKOptions{Marshal: JWKMarshalOptions{Private: true}}
+	marshal := func(key any) JWKMarshal {
+		return newJWK(t, key, private).Marshal()
+	}
+
+	testCases := map[string]struct {
+		public  any
+		private any
+	}{
+		"EC":      {public: makeECDSAP256(t), private: ecB},
+		"Ed25519": {public: makeEdDSA(t), private: edB},
+		"X25519":  {public: makeECDHX25519Private(t), private: xB},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			m := marshal(tc.public)
+			m.D = marshal(tc.private).D
+			_, err := NewJWKFromMarshal(m, JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+			if !errors.Is(err, ErrKeyUnmarshalParameter) || !errors.Is(err, ErrInvalidKey) {
+				t.Fatalf("Should get ErrKeyUnmarshalParameter and ErrInvalidKey. %v", err)
+			}
+			_, err = NewJWKFromMarshal(m, JWKMarshalOptions{Private: true}, JWKValidateOptions{SkipAll: true})
+			if !errors.Is(err, ErrInvalidKey) {
+				t.Fatalf("SkipAll should not skip the check, which is part of reading the key. %v", err)
+			}
+
+			// Reading only the public key ignores "d".
+			jwk, err := NewJWKFromMarshal(m, JWKMarshalOptions{}, JWKValidateOptions{})
+			if err != nil {
+				t.Fatalf("Failed to read the public key. %s", err)
+			}
+			if jwk.Marshal().D != "" {
+				t.Fatal(`Reading only the public key should drop "d".`)
+			}
+		})
+	}
+}
+
+func TestUnmarshalEd25519PrivateSize(t *testing.T) {
+	m := newJWK(t, makeEdDSA(t), JWKOptions{Marshal: JWKMarshalOptions{Private: true}}).Marshal()
+	for _, size := range []int{0, 1, 31, 33, 64} {
+		m.D = base64.RawURLEncoding.EncodeToString(make([]byte, size))
+		_, err := NewJWKFromMarshal(m, JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+		if size == 0 {
+			if err != nil {
+				t.Fatalf(`An empty "d" should read as a public key. %s`, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrKeyUnmarshalParameter) {
+			t.Fatalf(`Should get ErrKeyUnmarshalParameter for a %d byte "d". %v`, size, err)
+		}
+	}
+}
+
+func TestMarshalKeyMismatch(t *testing.T) {
+	ecA := makeECDSAP256(t)
+	ecB, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate a P-256 key. %s", err)
+	}
+	edA := makeEdDSA(t)
+	_, edB, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate an Ed25519 key. %s", err)
+	}
+	edMismatch := slices.Clone(edA)
+	copy(edMismatch[ed25519.SeedSize:], edB.Public().(ed25519.PublicKey))
+
+	testCases := map[string]struct {
+		key any
+	}{
+		"EC":      {key: &ecdsa.PrivateKey{PublicKey: ecA.PublicKey, D: ecB.D}}, //nolint:staticcheck // The deprecated field is the only way to build a mismatched key.
+		"Ed25519": {key: edMismatch},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			for _, private := range []bool{false, true} {
+				_, err := NewJWKFromKey(tc.key, JWKOptions{Marshal: JWKMarshalOptions{Private: private}})
+				if !errors.Is(err, ErrInvalidKey) {
+					t.Fatalf("Should get ErrInvalidKey with Private %t. %v", private, err)
+				}
+			}
+		})
+	}
+}
+
+func makeRSA2Prime(t *testing.T) *rsa.PrivateKey {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("Failed to generate an RSA key. %s", err)
+	}
+	return key
+}
+
+func TestUnmarshalRSAPrivateMembers(t *testing.T) {
+	private := JWKOptions{Marshal: JWKMarshalOptions{Private: true}}
+	twoPrime := makeRSA2Prime(t)
+	multiPrime := makeRSA(t)
+	keys := map[string]*rsa.PrivateKey{"TwoPrime": twoPrime, "MultiPrime": multiPrime}
+	one := base64.RawURLEncoding.EncodeToString([]byte{1})
+
+	testCases := map[string]struct {
+		multiPrimeOnly bool
+		mutate         func(m *JWKMarshal)
+		publicOptions  bool
+		want           []error
+		notWant        []error
+	}{
+		"Complete":       {mutate: func(m *JWKMarshal) {}},
+		"LeadingZeroDP":  {mutate: func(m *JWKMarshal) { m.DP = b64Prepend(t, m.DP, 0, 0) }},
+		"LeadingZeroQI":  {mutate: func(m *JWKMarshal) { m.QI = b64Prepend(t, m.QI, 0) }},
+		"PaddedD":        {mutate: func(m *JWKMarshal) { m.D += "=" }},
+		"DAlone":         {mutate: func(m *JWKMarshal) { *m = JWKMarshal{KTY: m.KTY, N: m.N, E: m.E, D: m.D} }, want: []error{ErrKeyUnmarshalParameter, ErrUnsupportedKey}},
+		"DAlonePublic":   {mutate: func(m *JWKMarshal) { *m = JWKMarshal{KTY: m.KTY, N: m.N, E: m.E, D: m.D} }, publicOptions: true},
+		"MissingD":       {mutate: func(m *JWKMarshal) { m.D = "" }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"MissingP":       {mutate: func(m *JWKMarshal) { m.P = "" }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"MissingQ":       {mutate: func(m *JWKMarshal) { m.Q = "" }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"MissingDP":      {mutate: func(m *JWKMarshal) { m.DP = "" }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"MissingDQ":      {mutate: func(m *JWKMarshal) { m.DQ = "" }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"MissingQI":      {mutate: func(m *JWKMarshal) { m.QI = "" }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"MissingPublic":  {mutate: func(m *JWKMarshal) { m.QI = "" }, publicOptions: true},
+		"OnlyDAndP":      {mutate: func(m *JWKMarshal) { m.Q, m.DP, m.DQ, m.QI, m.OTH = "", "", "", "", nil }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"OthAlone":       {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.P, m.Q, m.DP, m.DQ, m.QI = "", "", "", "", "" }, want: []error{ErrKeyUnmarshalParameter}, notWant: []error{ErrUnsupportedKey}},
+		"WrongD":         {mutate: func(m *JWKMarshal) { m.D = one }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"WrongDP":        {mutate: func(m *JWKMarshal) { m.DP = m.DQ }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"WrongDQ":        {mutate: func(m *JWKMarshal) { m.DQ = m.DP }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"WrongQI":        {mutate: func(m *JWKMarshal) { m.QI = one }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"WrongP":         {mutate: func(m *JWKMarshal) { m.P = m.Q }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"WrongOthD":      {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[1].D = one }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"WrongOthT":      {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[2].T = one }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"WrongOthR":      {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[0].R = m.P }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"OthDropped":     {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH = m.OTH[:2] }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"OthMissingR":    {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[0].R = "" }, want: []error{ErrKeyUnmarshalParameter}},
+		"OthMissingD":    {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[1].D = "" }, want: []error{ErrKeyUnmarshalParameter}},
+		"OthMissingT":    {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[2].T = "" }, want: []error{ErrKeyUnmarshalParameter}},
+		"OthAdded":       {mutate: func(m *JWKMarshal) { m.OTH = append(m.OTH, OtherPrime{R: m.P, D: m.DP, T: one}) }, want: []error{ErrKeyUnmarshalParameter, ErrInvalidKey}},
+		"BadBase64D":     {mutate: func(m *JWKMarshal) { m.D = invalidB64URL }, want: []error{ErrKeyUnmarshalParameter}},
+		"BadBase64P":     {mutate: func(m *JWKMarshal) { m.P = invalidB64URL }, want: []error{ErrKeyUnmarshalParameter}},
+		"BadBase64DP":    {mutate: func(m *JWKMarshal) { m.DP = invalidB64URL }, want: []error{ErrKeyUnmarshalParameter}},
+		"BadBase64QI":    {mutate: func(m *JWKMarshal) { m.QI = invalidB64URL }, want: []error{ErrKeyUnmarshalParameter}},
+		"BadBase64OthR":  {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[0].R = invalidB64URL }, want: []error{ErrKeyUnmarshalParameter}},
+		"BadBase64OthD":  {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[0].D = invalidB64URL }, want: []error{ErrKeyUnmarshalParameter}},
+		"BadBase64OthT":  {multiPrimeOnly: true, mutate: func(m *JWKMarshal) { m.OTH[0].T = invalidB64URL }, want: []error{ErrKeyUnmarshalParameter}},
+		"WrongDIgnored":  {mutate: func(m *JWKMarshal) { m.D = one }, publicOptions: true},
+		"BadBase64Ignor": {mutate: func(m *JWKMarshal) { m.DP = invalidB64URL }, publicOptions: true},
+	}
+	for keyName, key := range keys {
+		for name, tc := range testCases {
+			if tc.multiPrimeOnly && len(key.Primes) == 2 {
+				continue
+			}
+			t.Run(keyName+name, func(t *testing.T) {
+				m := newJWK(t, key, private).Marshal()
+				tc.mutate(&m)
+				options := JWKMarshalOptions{Private: !tc.publicOptions}
+				jwk, err := NewJWKFromMarshal(m, options, JWKValidateOptions{})
+				for _, want := range tc.want {
+					if !errors.Is(err, want) {
+						t.Fatalf("Should get %v. %v", want, err)
+					}
+				}
+				for _, notWant := range tc.notWant {
+					if errors.Is(err, notWant) {
+						t.Fatalf("Should not get %v. %v", notWant, err)
+					}
+				}
+				if len(tc.want) > 0 {
+					return
+				}
+				if err != nil {
+					t.Fatalf("Failed to read the key. %s", err)
+				}
+				if tc.publicOptions {
+					public, ok := jwk.Key().(*rsa.PublicKey)
+					if !ok || !public.Equal(&key.PublicKey) {
+						t.Fatal("The public key read does not match the original.")
+					}
+					return
+				}
+				got, ok := jwk.Key().(*rsa.PrivateKey)
+				if !ok || !got.Equal(key) {
+					t.Fatal("The private key read does not match the original.")
+				}
+				if err = got.Validate(); err != nil {
+					t.Fatalf("The private key read is not valid. %s", err)
+				}
+			})
+		}
+	}
+}
+
+func TestUnmarshalRSAPublic(t *testing.T) {
+	n := newJWK(t, makeRSA2Prime(t), JWKOptions{}).Marshal().N
+	bigE := func(e *big.Int) string {
+		return base64.RawURLEncoding.EncodeToString(e.Bytes())
+	}
+	testCases := map[string]struct {
+		n    string
+		e    string
+		want int
+		err  bool
+	}{
+		"65537":       {e: "AQAB", want: 65537},
+		"LeadingZero": {e: "AAEAAQ", want: 65537},
+		"Three":       {e: "Aw", want: 3},
+		"MaxInt32":    {e: bigE(big.NewInt(1<<31 - 1)), want: 1<<31 - 1},
+		"Zero":        {e: "AA", err: true},
+		"One":         {e: "AQ", err: true},
+		"TwoTo31":     {e: bigE(big.NewInt(1 << 31)), err: true},
+		"TwoTo32":     {e: bigE(new(big.Int).Lsh(big.NewInt(1), 32)), err: true},
+		// 2^64 + 65537 truncated to a uint64 is 65537, so a reader that truncates would accept a different key.
+		"Overflow64":   {e: bigE(new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 64), big.NewInt(65537))), err: true},
+		"ZeroModulus":  {n: "AA", e: "AQAB", err: true},
+		"EmptyModulus": {n: "", e: "AQAB", err: true},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			m := JWKMarshal{KTY: KtyRSA, N: n, E: tc.e}
+			if tc.n != "" || name == "EmptyModulus" {
+				m.N = tc.n
+			}
+			jwk, err := NewJWKFromMarshal(m, JWKMarshalOptions{}, JWKValidateOptions{})
+			if tc.err {
+				if !errors.Is(err, ErrKeyUnmarshalParameter) {
+					t.Fatalf("Should get ErrKeyUnmarshalParameter. %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Failed to read the key. %s", err)
+			}
+			if got := jwk.Key().(*rsa.PublicKey).E; got != tc.want {
+				t.Fatalf("Expected e %d, got %d.", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestMarshalRSAPrecomputed(t *testing.T) {
+	options := JWKOptions{Marshal: JWKMarshalOptions{Private: true}}
+	for name, key := range map[string]*rsa.PrivateKey{"TwoPrime": makeRSA2Prime(t), "MultiPrime": makeRSA(t)} {
+		t.Run(name, func(t *testing.T) {
+			want := newJWK(t, key, options).Marshal()
+
+			noPre := &rsa.PrivateKey{PublicKey: key.PublicKey, D: key.D, Primes: key.Primes}
+			got := newJWK(t, noPre, options).Marshal()
+			if !reflect.DeepEqual(got, want) {
+				t.Fatal("A key without precomputed values should marshal the same.")
+			}
+			if noPre.Precomputed.Dp != nil {
+				t.Fatal("Marshaling should not precompute the given key.")
+			}
+
+			// crypto/rsa refuses wrong precomputed values for two primes and ignores them for more, so the CRT values
+			// written always come from "d" and the primes.
+			bogus := &rsa.PrivateKey{PublicKey: key.PublicKey, D: key.D, Primes: key.Primes}
+			bogus.Precomputed.Dp, bogus.Precomputed.Dq, bogus.Precomputed.Qinv = big.NewInt(1), big.NewInt(1), big.NewInt(1)
+			jwk, err := NewJWKFromKey(bogus, options)
+			if len(key.Primes) == 2 {
+				if !errors.Is(err, ErrInvalidKey) {
+					t.Fatalf("A key with wrong precomputed values should be invalid. %v", err)
+				}
+			} else if err != nil || !reflect.DeepEqual(jwk.Marshal(), want) {
+				t.Fatalf("A key with ignored precomputed values should marshal the same. %v", err)
+			}
+
+			read := newJWKFromMarshal(t, want, JWKMarshalOptions{Private: true})
+			if !reflect.DeepEqual(read.Marshal(), want) {
+				t.Fatal("A key read and written again should not change.")
+			}
+		})
+	}
+}
+
+func TestMarshalNilKeys(t *testing.T) {
+	testCases := map[string]struct {
+		key any
+	}{
+		"ECDSAPrivate": {key: (*ecdsa.PrivateKey)(nil)},
+		"ECDSAPublic":  {key: (*ecdsa.PublicKey)(nil)},
+		"ECDHPrivate":  {key: (*ecdh.PrivateKey)(nil)},
+		"ECDHPublic":   {key: (*ecdh.PublicKey)(nil)},
+		"RSAPrivate":   {key: (*rsa.PrivateKey)(nil)},
+		"RSAPublic":    {key: (*rsa.PublicKey)(nil)},
+		"ECDSANoPoint": {key: &ecdsa.PublicKey{Curve: elliptic.P256()}},
+		"ECDSANoD":     {key: &ecdsa.PrivateKey{PublicKey: makeECDSAP256(t).PublicKey}},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewJWKFromKey(tc.key, JWKOptions{Marshal: JWKMarshalOptions{Private: true}})
+			if !errors.Is(err, ErrInvalidKey) {
+				t.Fatalf("Should get ErrInvalidKey. %v", err)
+			}
+		})
+	}
+}
+
+// TestMarshalRSAMultiPrimeInvalid checks keys of more than two primes, which crypto/rsa's Validate does not check.
+func TestMarshalRSAMultiPrimeInvalid(t *testing.T) {
+	key := makeRSA(t)
+	other := makeRSA2Prime(t)
+	testCases := map[string]struct {
+		key *rsa.PrivateKey
+	}{
+		"PrimeDropped":  {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: key.D, Primes: key.Primes[:4]}},
+		"PrimeAdded":    {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: key.D, Primes: append(slices.Clone(key.Primes), big.NewInt(7))}},
+		"PrimeReplaced": {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: key.D, Primes: append(slices.Clone(key.Primes[:4]), other.Primes[0])}},
+		"PrimeOne":      {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: key.D, Primes: append(slices.Clone(key.Primes), big.NewInt(1))}},
+		"PrimeZero":     {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: key.D, Primes: append(slices.Clone(key.Primes[:4]), big.NewInt(0))}},
+		"WrongD":        {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: big.NewInt(12345), Primes: key.Primes}},
+		"DOne":          {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: big.NewInt(1), Primes: key.Primes}},
+		"DNegative":     {key: &rsa.PrivateKey{PublicKey: key.PublicKey, D: big.NewInt(-5), Primes: key.Primes}},
+		"OtherE":        {key: &rsa.PrivateKey{PublicKey: rsa.PublicKey{N: key.N, E: 3}, D: key.D, Primes: key.Primes}},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			for _, private := range []bool{false, true} {
+				_, err := NewJWKFromKey(tc.key, JWKOptions{Marshal: JWKMarshalOptions{Private: private}})
+				if !errors.Is(err, ErrInvalidKey) {
+					t.Fatalf("Should get ErrInvalidKey with Private %t. %v", private, err)
+				}
+			}
+		})
+	}
 }

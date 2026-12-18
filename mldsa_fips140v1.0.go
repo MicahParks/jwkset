@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-func mldsaALG(_ any) (ALG, bool) {
+func mldsaALG(_ any) (Alg, bool) {
 	return "", false
 }
 

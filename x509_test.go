@@ -7,8 +7,6 @@ import (
 	"crypto/rsa"
 	"encoding/pem"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -62,34 +60,6 @@ func TestNewJWKFromX5C(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestDefaultGetX5U(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, err := w.Write([]byte(ec521Cert))
-		if err != nil {
-			t.Fatal("Failed to write certificate:", err)
-		}
-	}))
-	defer server.Close()
-
-	validateOptions := JWKValidateOptions{
-		GetX5U:        DefaultGetX5U,
-		SkipX5UScheme: true,
-	}
-	x509 := JWKX509Options{
-		X5U: server.URL,
-	}
-	options := JWKOptions{
-		Validate: validateOptions,
-		X509:     x509,
-	}
-	jwk, err := NewJWKFromX5U(options)
-	if err != nil {
-		t.Fatal("Failed to create JWK from X5U:", err)
-	}
-
-	_ = jwk.Key().(*ecdsa.PublicKey)
 }
 
 func TestLoadCertificate(t *testing.T) {
@@ -549,3 +519,18 @@ dScNUoz3aCEmxpOgPWFEYPtdN7QVg75CQ68PYjueNyyJR4nfovuIcGOmENV+FuDz
 8OvJojkV57e01tT6HN44BhWwhWRplg==
 -----END PUBLIC KEY-----`
 )
+
+func TestLoadCertificateInvalid(t *testing.T) {
+	_, err := LoadCertificate([]byte("not DER"))
+	if err == nil {
+		t.Fatal("Should fail to load bytes that are not a certificate.")
+	}
+	_, err = LoadCertificates([]byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"))
+	if err == nil {
+		t.Fatal("Should fail to load a PEM block that is not a certificate.")
+	}
+	certs, err := LoadCertificates(nil)
+	if err != nil || len(certs) != 0 {
+		t.Fatalf("No PEM should load no certificates. %v", err)
+	}
+}

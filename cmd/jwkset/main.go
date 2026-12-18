@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -19,8 +18,6 @@ const (
 )
 
 func main() {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	l := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	allPEM := os.Getenv("PEM")
@@ -44,7 +41,7 @@ func main() {
 		allPEM = s.String()
 	}
 
-	jwks := jwkset.NewMemoryStorage()
+	jwks := jwkset.NewSet()
 
 	i := 0
 	const kidPrefix = "UniqueKeyID"
@@ -82,13 +79,7 @@ func main() {
 				)
 				os.Exit(1)
 			}
-			err = jwks.KeyWrite(ctx, jwk)
-			if err != nil {
-				l.Error("Failed to write JWK.",
-					logErr, err,
-				)
-				os.Exit(1)
-			}
+			jwks.KeyAppend(jwk)
 		default:
 			key, err := jwkset.LoadX509KeyInfer(block)
 			if err != nil {
@@ -112,24 +103,17 @@ func main() {
 				)
 				os.Exit(1)
 			}
-			err = jwks.KeyWrite(ctx, jwk)
-			if err != nil {
-				l.Error("Failed to write JWK.",
-					logErr, err,
-				)
-				os.Exit(1)
-			}
+			jwks.KeyAppend(jwk)
 		}
 	}
 
-	marshal, err := jwks.Marshal(ctx)
+	marshal, err := jwks.MarshalWithOptions(jwkset.JWKMarshalOptions{Private: true})
 	if err != nil {
-		l.Error("Failed to marshal JWK set.",
+		l.Error("Failed to marshal JWK Set.",
 			logErr, err,
 		)
 		os.Exit(1)
 	}
-
 	b, err := json.MarshalIndent(marshal, "", "  ")
 	if err != nil {
 		l.Error("Failed to marshal JSON.",
@@ -152,7 +136,7 @@ func hasAnyKeyUsage(b x509.KeyUsage, flags ...x509.KeyUsage) bool {
 
 // determineUse determines the value of the 'use' parameter in a JWK from the given KeyUsage.
 // https://www.rfc-editor.org/rfc/rfc7517#section-4.2
-func determineUse(keyUsage x509.KeyUsage) (use jwkset.USE) {
+func determineUse(keyUsage x509.KeyUsage) (use jwkset.Use) {
 	var enc, sig bool
 	if hasAnyKeyUsage(keyUsage, x509.KeyUsageKeyEncipherment, x509.KeyUsageDataEncipherment, x509.KeyUsageKeyAgreement, x509.KeyUsageEncipherOnly, x509.KeyUsageDecipherOnly) {
 		enc = true

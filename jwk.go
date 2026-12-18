@@ -2,24 +2,17 @@ package jwkset
 
 import (
 	"bytes"
-	"context"
 	"crypto"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
-	"net/http"
 	"net/url"
 	"slices"
 	"time"
-)
-
-var (
-	// ErrPadding indicates that there is invalid padding.
-	ErrPadding = errors.New("padding error")
 )
 
 // JWK represents a JSON Web Key.
@@ -58,16 +51,16 @@ type JWKValidateOptions struct {
 	*/
 	// CheckX509ValidTime is used to indicate that the X.509 certificate's valid time should be checked.
 	CheckX509ValidTime bool
-	// GetX5U is used to get and validate the X.509 certificate from the X5U URI. Use DefaultGetX5U for the default
-	// behavior.
-	GetX5U func(x5u *url.URL) ([]*x509.Certificate, error)
-	// SkipAll is used to skip all validation.
+	// SkipAll skips all validation, including the check that a registered alg fits the key. Key material is checked
+	// regardless: a private key must match its public key.
 	SkipAll bool
-	// SkipKeyOps is used to skip validation of the key operations (key_ops).
+	// SkipKeyOps skips the key_ops checks of RFC 7517 Section 4.3: no duplicate values, and consistency with use.
+	// Values the IANA registry does not hold are always accepted.
 	SkipKeyOps bool
 	// SkipMetadata skips checking if the JWKMetadataOptions match the JWKMarshal.
 	SkipMetadata bool
-	// SkipUse is used to skip validation of the key use (use).
+	// SkipUse skips checking that use is consistent with key_ops, as RFC 7517 Section 4.3 requires. Values the IANA
+	// registry does not hold are always accepted.
 	SkipUse bool
 	// SkipX5UScheme is used to skip checking if the X5U URI scheme is https.
 	SkipX5UScheme bool
@@ -78,13 +71,13 @@ type JWKValidateOptions struct {
 // JWKMetadataOptions are direct passthroughs into the JWKMarshal.
 type JWKMetadataOptions struct {
 	// ALG is the algorithm (alg).
-	ALG ALG
+	ALG Alg
 	// KID is the key ID (kid).
 	KID string
 	// KEYOPS is the key operations (key_ops).
-	KEYOPS []KEYOPS
+	KEYOPS []KeyOp
 	// USE is the key use (use).
-	USE USE
+	USE Use
 }
 
 // JWKOptions are used to specify options for marshaling a JSON Web Key.
@@ -103,9 +96,17 @@ func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
 		return JWK{}, err
 	}
 	options.Metadata.ALG = alg
+	options.Metadata.KEYOPS = slices.Clone(options.Metadata.KEYOPS)
+	options.X509.X5C = slices.Clone(options.X509.X5C)
 	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
+	}
+	if !options.Validate.SkipAll {
+		err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
+		if err != nil {
+			return JWK{}, fmt.Errorf("%w: %w", ErrOptions, err)
+		}
 	}
 	j := JWK{
 		key:     key,
@@ -157,11 +158,18 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 		return JWK{}, fmt.Errorf("%w: ALG in metadata does not match ALG in X.509 certificate: %w", ErrX509Mismatch, err)
 	}
 	options.Metadata.ALG = alg
+	options.Metadata.KEYOPS = slices.Clone(options.Metadata.KEYOPS)
+	options.X509.X5C = slices.Clone(options.X509.X5C)
 	marshal, err := keyMarshal(key, options)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
 	}
-
+	if !options.Validate.SkipAll {
+		err = algFits(marshal.ALG, marshal.KTY, marshal.CRV)
+		if err != nil {
+			return JWK{}, fmt.Errorf("%w: %w: %w", ErrX509Mismatch, ErrOptions, err)
+		}
+	}
 	j := JWK{
 		key:     key,
 		marshal: marshal,
@@ -174,47 +182,26 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 	return j, nil
 }
 
-// NewJWKFromX5U uses the X.509 X5U information in the options to create a JWK.
-func NewJWKFromX5U(options JWKOptions) (JWK, error) {
-	if options.X509.X5U == "" {
-		return JWK{}, fmt.Errorf("%w: no X.509 URI provided", ErrOptions)
-	}
-	u, err := url.ParseRequestURI(options.X509.X5U)
-	if err != nil {
-		return JWK{}, fmt.Errorf("failed to parse X5U URI: %w", errors.Join(ErrOptions, err))
-	}
-	if !options.Validate.SkipX5UScheme && u.Scheme != "https" {
-		return JWK{}, fmt.Errorf("%w: X5U URI scheme must be https", errors.Join(ErrOptions))
-	}
-	get := options.Validate.GetX5U
-	if get == nil {
-		get = DefaultGetX5U
-	}
-	certs, err := get(u)
-	if err != nil {
-		return JWK{}, fmt.Errorf("failed to get X5U URI: %w", err)
-	}
-	options.X509.X5C = certs
-	jwk, err := NewJWKFromX5C(options)
-	if err != nil {
-		return JWK{}, fmt.Errorf("failed to create JWK from fetched X5U assets: %w", err)
-	}
-	return jwk, nil
-}
-
 // Key returns the public or private cryptographic key associated with the JWK.
 func (j JWK) Key() any {
 	return j.key
 }
 
-// Marshal returns Go type that can be marshalled into JSON.
+// Marshal returns the JWK's JSON members. The result is a copy, so changing it does not change the JWK.
 func (j JWK) Marshal() JWKMarshal {
-	return j.marshal
+	m := j.marshal
+	m.KEYOPS = slices.Clone(m.KEYOPS)
+	m.X5C = slices.Clone(m.X5C)
+	m.OTH = slices.Clone(m.OTH)
+	return m
 }
 
-// X509 returns the X.509 certificate information for the JWK.
+// X509 returns the X.509 certificate information for the JWK. The slice is a copy, though the certificates it points
+// to are shared.
 func (j JWK) X509() JWKX509Options {
-	return j.options.X509
+	x := j.options.X509
+	x.X5C = slices.Clone(x.X5C)
+	return x
 }
 
 // Validate validates the JWK. The JWK is automatically validated when created from a function in this package.
@@ -226,14 +213,16 @@ func (j JWK) Validate() error {
 		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
 	}
 
-	if !j.options.Validate.SkipUse && !j.marshal.USE.IANARegistered() {
-		return fmt.Errorf("%w: invalid or unsupported key use %q", ErrJWKValidation, j.marshal.USE)
-	}
-
 	if !j.options.Validate.SkipKeyOps {
-		for _, o := range j.marshal.KEYOPS {
-			if !o.IANARegistered() {
-				return fmt.Errorf("%w: invalid or unsupported key_opt %q", ErrJWKValidation, o)
+		seen := make(map[KeyOp]bool, len(j.marshal.KEYOPS))
+		for _, op := range j.marshal.KEYOPS {
+			if seen[op] {
+				return fmt.Errorf("%w: duplicate key_ops value %q", ErrJWKValidation, op)
+			}
+			seen[op] = true
+			use, ok := keyOpUse[op]
+			if !j.options.Validate.SkipUse && ok && j.marshal.USE.IANARegistered() && use != j.marshal.USE {
+				return fmt.Errorf("%w: key_ops value %q is inconsistent with use %q", ErrJWKValidation, op, j.marshal.USE)
 			}
 		}
 	}
@@ -258,11 +247,6 @@ func (j JWK) Validate() error {
 		err := x509KeyMatch(j.key, cert)
 		if err != nil {
 			return err
-		}
-		if cert.PublicKeyAlgorithm == x509.Ed25519 {
-			if j.marshal.ALG != AlgEdDSA && j.marshal.ALG != AlgEd25519 {
-				return fmt.Errorf("%w: ALG in marshal does not match ALG in X.509 certificate", errors.Join(ErrJWKValidation, ErrX509Mismatch))
-			}
 		}
 		if j.options.Validate.CheckX509ValidTime {
 			now := time.Now()
@@ -298,6 +282,9 @@ func (j JWK) Validate() error {
 		if err != nil {
 			return fmt.Errorf("%w: X5TS256 in marshal does not match X5TS256 in marshalled", errors.Join(ErrJWKValidation, err))
 		}
+	}
+	if j.marshal.KTY != marshalled.KTY {
+		return fmt.Errorf("%w: KTY in marshal does not match KTY in marshalled", ErrJWKValidation)
 	}
 	if j.marshal.CRV != marshalled.CRV {
 		return fmt.Errorf("%w: CRV in marshal does not match CRV in marshalled", ErrJWKValidation)
@@ -354,6 +341,10 @@ func (j JWK) Validate() error {
 		if err != nil {
 			return fmt.Errorf("%w: DQ in marshal does not match DQ in marshalled", errors.Join(ErrJWKValidation, err))
 		}
+		err = cmpBase64Int(j.marshal.QI, marshalled.QI, j.options.Validate.StrictPadding)
+		if err != nil {
+			return fmt.Errorf("%w: QI in marshal does not match QI in marshalled", errors.Join(ErrJWKValidation, err))
+		}
 		if len(j.marshal.OTH) != len(marshalled.OTH) {
 			return fmt.Errorf("%w: OTH in marshal does not match OTH in marshalled", ErrJWKValidation)
 		}
@@ -392,7 +383,6 @@ func (j JWK) Validate() error {
 		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
 	}
 
-	// Saved for last because it may involve a network request.
 	if j.marshal.X5U != "" || j.options.X509.X5U != "" {
 		if j.marshal.X5U != j.options.X509.X5U {
 			return fmt.Errorf("%w: X5U in marshal does not match X5U in options", errors.Join(ErrJWKValidation, ErrOptions))
@@ -403,26 +393,6 @@ func (j JWK) Validate() error {
 		}
 		if !j.options.Validate.SkipX5UScheme && u.Scheme != "https" {
 			return fmt.Errorf("%w: X5U URI scheme must be https", errors.Join(ErrJWKValidation, ErrOptions))
-		}
-		if j.options.Validate.GetX5U != nil {
-			certs, err := j.options.Validate.GetX5U(u)
-			if err != nil {
-				return fmt.Errorf("failed to get X5U URI: %w", errors.Join(ErrJWKValidation, ErrOptions, err))
-			}
-			if len(certs) == 0 {
-				return fmt.Errorf("%w: X5U URI did not return any certificates", errors.Join(ErrJWKValidation, ErrOptions))
-			}
-			larger := certs
-			smaller := j.options.X509.X5C
-			if len(j.options.X509.X5C) > len(certs) {
-				larger = j.options.X509.X5C
-				smaller = certs
-			}
-			for i, c := range smaller {
-				if !c.Equal(larger[i]) {
-					return fmt.Errorf("%w: the X5C and X5U (remote resource) parameters are not a full or partial match", errors.Join(ErrJWKValidation, ErrOptions))
-				}
-			}
 		}
 	}
 
@@ -462,43 +432,20 @@ func (j JWK) Thumbprint(h crypto.Hash) (string, error) {
 		return "", fmt.Errorf("%w: thumbprint for key type %q", ErrUnsupportedKey, m.KTY)
 	}
 
-	// Canonical JSON encoding with lexicographically sorted keys is required for thumbprint calculation. Update to
-	// json.MarshalWrite(out, data, json.Deterministic(true)) when using encoding/json/v2 in Go 1.27 or later.
-	encoded, err := json.Marshal(data)
+	b, err := json.Marshal(data)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal JSON Web Key thumbprint members: %w", err)
 	}
+	// RFC 7638 Section 3's form, members sorted with no whitespace or escapes beyond JSON's, is RFC 8785's for these
+	// members, whose names are ASCII and whose values are strings.
+	canonical := jsontext.Value(b)
+	err = canonical.Canonicalize()
+	if err != nil {
+		return "", fmt.Errorf("failed to canonicalize JSON Web Key thumbprint members: %w", err)
+	}
 	out := h.New()
-	_, _ = out.Write(encoded)
+	_, _ = out.Write(canonical)
 	return base64.RawURLEncoding.EncodeToString(out.Sum(nil)), nil
-}
-
-// DefaultGetX5U is the default implementation of the GetX5U field for JWKValidateOptions.
-func DefaultGetX5U(u *url.URL) ([]*x509.Certificate, error) {
-	timeout := time.Minute
-	ctx, cancel := context.WithTimeoutCause(context.Background(), timeout, fmt.Errorf("%w: timeout of %s reached", ErrGetX5U, timeout.String()))
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create X5U request: %w", errors.Join(ErrGetX5U, err))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to do X5U request: %w", errors.Join(ErrGetX5U, err))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: X5U request returned status code %d", ErrGetX5U, resp.StatusCode)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read X5U response body: %w", errors.Join(ErrGetX5U, err))
-	}
-	certs, err := LoadCertificates(b)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse X5U response body: %w", errors.Join(ErrGetX5U, err))
-	}
-	return certs, nil
 }
 
 func cmpBase64Int(first, second string, strictPadding bool) error {

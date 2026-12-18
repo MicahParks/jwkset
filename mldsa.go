@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-func mldsaParameters(alg ALG) (mldsa.Parameters, bool) {
+func mldsaParameters(alg Alg) (mldsa.Parameters, bool) {
 	switch alg {
 	case AlgMLDSA44:
 		return mldsa.MLDSA44(), true
@@ -41,7 +41,7 @@ func mldsaPublic(key any) (*mldsa.PublicKey, bool) {
 }
 
 // mldsaALG returns the alg of an ML-DSA key and whether key is one. The alg is empty for a nil or zero key.
-func mldsaALG(key any) (ALG, bool) {
+func mldsaALG(key any) (Alg, bool) {
 	pub, ok := mldsaPublic(key)
 	if !ok || pub == nil {
 		return "", ok
@@ -89,7 +89,7 @@ func akpUnmarshal(marshal JWKMarshal, options JWKMarshalOptions) (any, error) {
 	}
 	public, err := base64urlTrailingPadding(marshal.PUB)
 	if err != nil {
-		return nil, fmt.Errorf(`failed to decode %s key parameter "pub": %w`, KtyAKP, err)
+		return nil, fmt.Errorf(`%w: failed to decode %s key parameter "pub": %w`, ErrKeyUnmarshalParameter, KtyAKP, err)
 	}
 	pub, err := mldsa.NewPublicKey(params, public)
 	if err != nil {
@@ -100,7 +100,7 @@ func akpUnmarshal(marshal JWKMarshal, options JWKMarshalOptions) (any, error) {
 	}
 	seed, err := base64urlTrailingPadding(marshal.PRIV)
 	if err != nil {
-		return nil, fmt.Errorf(`failed to decode %s key parameter "priv": %w`, KtyAKP, err)
+		return nil, fmt.Errorf(`%w: failed to decode %s key parameter "priv": %w`, ErrKeyUnmarshalParameter, KtyAKP, err)
 	}
 	if len(seed) != mldsa.PrivateKeySize {
 		return nil, fmt.Errorf(`%w: %s key parameter "priv" should be %d bytes`, ErrKeyUnmarshalParameter, KtyAKP, mldsa.PrivateKeySize)

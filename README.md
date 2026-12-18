@@ -31,7 +31,7 @@ for a list of supported cryptographic key types.
 
 Visit [https://jwkset.com](https://jwkset.com) to use the web interface for this project. You can self-host this website
 by following the instructions in the `README.md` in
-the [website](https://github.com/MicahParks/jwkset/tree/master/website) directory.
+the [website](https://github.com/MicahParks/jwkset/tree/main/website) directory.
 
 ## Command line
 
@@ -51,33 +51,46 @@ jwkset mykey.pem mycert.crt
 
 ## Custom server
 
-This project can be used in creating a custom JWK Set server. A good place to start is `examples/http_server/main.go`.
+A `Set` holds the keys a server publishes. A good place to start is `examples/http_server/main.go`.
+
+```go
+set := jwkset.NewSet(jwk)
+http.HandleFunc("/jwks.json", func(w http.ResponseWriter, r *http.Request) {
+	response, err := set.JSONPublic()
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/jwk-set+json")
+	_, _ = w.Write(response)
+})
+```
+
+Rotate keys with `KeyAppend`, `KeyDelete`, and `KeyReplaceAll`. A server whose keys live in a database reads them with
+its own code and serves `jwkset.NewSet(keys...).JSONPublic()`.
 
 # Golang JWK Set client
 
 If you are using [`github.com/golang-jwt/jwt/v5`](https://github.com/golang-jwt/jwt) take a look
-at [`github.com/MicahParks/keyfunc/v3`](https://github.com/MicahParks/keyfunc).
+at [`github.com/MicahParks/keyfunc`](https://github.com/MicahParks/keyfunc).
 
-This project can be used to create JWK Set clients. An HTTP client is provided. See a snippet of the usage
-from `examples/default_http_client/main.go` below.
-
-## Create a JWK Set client from the server's HTTP URL.
+The auto-refreshing JWK Set client is its own module,
+[`github.com/MicahParks/jwkset/jwksclient`](https://pkg.go.dev/github.com/MicahParks/jwkset/jwksclient). It fetches
+JWK Sets over HTTP or from any other source, refreshes them, and refetches when it sees an unknown key ID.
 
 ```go
-jwks, err := jwkset.NewDefaultHTTPClient([]string{server.URL})
+client, err := jwksclient.NewDefault(ctx, server.URL)
 if err != nil {
-	log.Fatalf("Failed to create client JWK set. Error: %s", err)
+	log.Fatalf("Failed to create the JWK Set client. Error: %s", err)
+}
+keys, err := client.KeyRead(ctx, myKeyID)
+if err != nil {
+	log.Fatalf("Failed to read the key. Error: %s", err)
 }
 ```
 
-## Read a key from the client.
-
-```go
-jwk, err = jwks.KeyRead(ctx, myKeyID)
-if err != nil {
-	log.Fatalf("Failed to read key from client JWK set. Error: %s", err)
-}
-```
+`KeyRead` returns every key with the key ID, since RFC 7517 lets key IDs repeat. A `*jwkset.Set` and a
+`*jwksclient.Client` both implement `jwkset.KeyReader`, the interface to accept in code that only reads keys.
 
 # Supported keys
 
@@ -85,27 +98,28 @@ This project supports the following key types:
 
 * [Edwards-curve Digital Signature Algorithm (EdDSA)](https://en.wikipedia.org/wiki/EdDSA) (Ed25519 only)
     * Go Types: `ed25519.PrivateKey` and `ed25519.PublicKey`
-    * The `alg` is `EdDSA` unless `Ed25519` ([RFC 9864](https://www.rfc-editor.org/rfc/rfc9864)) is given
+    * New JWKs get the `alg` `Ed25519` ([RFC 9864](https://www.rfc-editor.org/rfc/rfc9864)). To write the deprecated
+      `EdDSA` instead, give it in `JWKMetadataOptions.ALG`
 * [Elliptic-curve Diffie–Hellman (ECDH)](https://en.wikipedia.org/wiki/Elliptic-curve_Diffie%E2%80%93Hellman) (X25519,
   P-256, P-384, and P-521)
     * Go Types: `*ecdh.PrivateKey` and `*ecdh.PublicKey`
     * P-256, P-384, and P-521 keys are `EC` JWKs, so they unmarshal as `*ecdsa.PrivateKey` and `*ecdsa.PublicKey`
 * [Elliptic Curve Digital Signature Algorithm (ECDSA)](https://en.wikipedia.org/wiki/Elliptic_Curve_Digital_Signature_Algorithm)
+  (P-256, P-384, and P-521)
     * Go Types: `*ecdsa.PrivateKey` and `*ecdsa.PublicKey`
 * [Module-Lattice-Based Digital Signature Algorithm (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final) (ML-DSA-44,
   ML-DSA-65, and ML-DSA-87), as `AKP` JWKs ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964))
     * Go Types: `*mldsa.PrivateKey` and `*mldsa.PublicKey`
     * Unavailable with the FIPS 140-3 Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0`), where `AKP` JWKs are
       unsupported keys
-* [Rivest–Shamir–Adleman (RSA)](https://en.wikipedia.org/wiki/RSA_(cryptosystem))
+* [Rivest–Shamir–Adleman (RSA)](https://en.wikipedia.org/wiki/RSA_(cryptosystem)), including multi-prime keys
     * Go Types: `*rsa.PrivateKey` and `*rsa.PublicKey`
 * [HMAC](https://en.wikipedia.org/wiki/HMAC), [AES Key Wrap](https://en.wikipedia.org/wiki/Key_Wrap), and other
   symmetric keys
     * Go Type: `[]byte`
 
-Cryptographic keys can be added, deleted, and read from the JWK Set. A JSON representation of the JWK Set can be created
-for hosting via HTTPS. This project includes an in-memory storage implementation, but an interface is provided for more
-advanced use cases.
+A `Set` holds JWKs in memory: keys can be appended, deleted, replaced, and read, and its JSON representation is ready
+for hosting via HTTPS.
 
 # Notes
 
@@ -119,6 +133,13 @@ not implement any cryptographic algorithms itself.
   of [`v0.5.15`](https://github.com/MicahParks/jwkset/releases/tag/v0.5.15) for details.
 * `Base64url Encoding` requires that all trailing `=` characters be removed. This project automatically strips any
   trailing `=` characters in an attempt to be compatible with improper implementations of JWK.
+* Reading a JWK Set skips the keys it cannot use, as RFC 7517 Section 5 says, and returns the rest with a
+  `*jwkset.SkippedKeysError` that names each skipped key by index and key ID. `errors.Is(err, jwkset.ErrSkippedKey)`
+  tells a skip apart from any other error.
+* A registered `alg` must fit its key: a JWK of an RSA key with the `alg` `ES256` is refused, unless
+  `JWKValidateOptions.SkipAll` is set. An unregistered `alg` is accepted, as RFC 7517 Section 4.4 allows.
+* This project does no I/O. To check an `x5u`, fetch the certificates, load them with `LoadCertificates`, and give them
+  as `JWKX509Options.X5C`.
 * This project does not currently support JWK Set encryption using JWE. This would involve implementing the relevant JWE
   specifications. It may be implemented in the future if there is interest. Open a GitHub issue to express interest.
 

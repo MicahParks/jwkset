@@ -3,7 +3,6 @@
 package jwkset
 
 import (
-	"context"
 	"crypto"
 	"crypto/mldsa"
 	"crypto/x509"
@@ -18,7 +17,7 @@ func TestMLDSA_RFC9964(t *testing.T) {
 	// https://www.rfc-editor.org/rfc/rfc9964#appendix-A.1
 	testCases := map[string]struct {
 		params mldsa.Parameters
-		alg    ALG
+		alg    Alg
 		kid    string
 	}{
 		"MLDSA44": {params: mldsa.MLDSA44(), alg: AlgMLDSA44, kid: "T4xl70S7MT6Zeq6r9V9fPJGVn76wfnXJ21-gyo0Gu6o"},
@@ -92,7 +91,7 @@ func TestMLDSA_NewJWKFromKey(t *testing.T) {
 	private := makeMLDSA44(t)
 	testCases := map[string]struct {
 		key     any
-		alg     ALG
+		alg     Alg
 		wantErr error
 	}{
 		"DefaultALG":   {key: private},
@@ -229,7 +228,7 @@ func TestMLDSA_X509(t *testing.T) {
 
 	testCases := map[string]struct {
 		key     any
-		alg     ALG
+		alg     Alg
 		wantErr error
 	}{
 		"X5C":         {},
@@ -272,18 +271,13 @@ func TestMLDSA_X509(t *testing.T) {
 	}
 }
 
-func TestMLDSA_Storage(t *testing.T) {
+func TestMLDSA_Set(t *testing.T) {
 	private := makeMLDSA44(t)
 	jwk, err := NewJWKFromKey(private, JWKOptions{Metadata: JWKMetadataOptions{KID: "mldsa"}})
 	if err != nil {
 		t.Fatalf("Failed to create JWK. %s", err)
 	}
-	store := NewMemoryStorage()
-	err = store.KeyWrite(context.Background(), jwk)
-	if err != nil {
-		t.Fatalf("Failed to write JWK. %s", err)
-	}
-	raw, err := store.JSONPublic(context.Background())
+	raw, err := NewSet(jwk).JSONPublic()
 	if err != nil {
 		t.Fatalf("Failed to marshal JWK Set. %s", err)
 	}
@@ -292,7 +286,7 @@ func TestMLDSA_Storage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to unmarshal JWK Set. %s", err)
 	}
-	keys, err := set.JWKSlice()
+	keys, err := set.JWKSlice(JWKMarshalOptions{}, JWKValidateOptions{})
 	if err != nil {
 		t.Fatalf("Failed to read JWK Set. %s", err)
 	}

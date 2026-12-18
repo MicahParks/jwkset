@@ -1,7 +1,7 @@
 package jwkset
 
 import (
-	"context"
+	"bytes"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -11,7 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -19,26 +19,9 @@ import (
 	"strings"
 )
 
-var (
-	// ErrGetX5U indicates there was an error getting the X5U remote resource.
-	ErrGetX5U = errors.New("failed to get X5U via given URI")
-	// ErrInvalidKey indicates that a key's material is cryptographically invalid.
-	ErrInvalidKey = errors.New("invalid key")
-	// ErrJWKValidation indicates that a JWK failed to validate.
-	ErrJWKValidation = errors.New("failed to validate JWK")
-	// ErrKeyUnmarshalParameter indicates that a JWK's attributes are invalid and cannot be unmarshaled.
-	ErrKeyUnmarshalParameter = errors.New("unable to unmarshal JWK due to invalid attributes")
-	// ErrOptions indicates that the given options caused an error.
-	ErrOptions = errors.New("the given options caused an error")
-	// ErrUnsupportedKey indicates a key is not supported.
-	ErrUnsupportedKey = errors.New("unsupported key")
-	// ErrX509Mismatch indicates that the X.509 certificate does not match the key.
-	ErrX509Mismatch = errors.New("the X.509 certificate does not match Golang key type")
-)
-
-// OtherPrimes is for RSA private keys that have more than 2 primes.
+// OtherPrime describes one prime beyond the second of an RSA private key, an element of "oth".
 // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
-type OtherPrimes struct {
+type OtherPrime struct {
 	R string `json:"r,omitempty"` // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7.1
 	D string `json:"d,omitempty"` // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7.2
 	T string `json:"t,omitempty"` // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7.3
@@ -52,30 +35,30 @@ type OtherPrimes struct {
 //
 // You can find the full list at https://www.iana.org/assignments/jose/jose.xhtml under "JSON Web Key Parameters".
 type JWKMarshal struct {
-	KTY     KTY           `json:"kty,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.1
-	USE     USE           `json:"use,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.2
-	KEYOPS  []KEYOPS      `json:"key_ops,omitempty"`  // https://www.rfc-editor.org/rfc/rfc7517#section-4.3
-	ALG     ALG           `json:"alg,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.4 and https://www.rfc-editor.org/rfc/rfc7518#section-4.1
-	KID     string        `json:"kid,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.5
-	X5U     string        `json:"x5u,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.6
-	X5C     []string      `json:"x5c,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.7
-	X5T     string        `json:"x5t,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.8
-	X5TS256 string        `json:"x5t#S256,omitempty"` // https://www.rfc-editor.org/rfc/rfc7517#section-4.9
-	CRV     CRV           `json:"crv,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.1 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
-	X       string        `json:"x,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.2 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
-	Y       string        `json:"y,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.3
-	D       string        `json:"d,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.1 and https://www.rfc-editor.org/rfc/rfc7518#section-6.2.2.1 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
-	N       string        `json:"n,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.1.1
-	E       string        `json:"e,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.1.2
-	P       string        `json:"p,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.2
-	Q       string        `json:"q,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.3
-	DP      string        `json:"dp,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.4
-	DQ      string        `json:"dq,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.5
-	QI      string        `json:"qi,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.6
-	OTH     []OtherPrimes `json:"oth,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
-	K       string        `json:"k,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.4.1
-	PUB     string        `json:"pub,omitempty"`      // https://www.rfc-editor.org/rfc/rfc9964#section-3
-	PRIV    string        `json:"priv,omitempty"`     // https://www.rfc-editor.org/rfc/rfc9964#section-3
+	KTY     Kty          `json:"kty,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.1
+	USE     Use          `json:"use,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.2
+	KEYOPS  []KeyOp      `json:"key_ops,omitempty"`  // https://www.rfc-editor.org/rfc/rfc7517#section-4.3
+	ALG     Alg          `json:"alg,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.4 and https://www.rfc-editor.org/rfc/rfc7518#section-4.1
+	KID     string       `json:"kid,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.5
+	X5U     string       `json:"x5u,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.6
+	X5C     []string     `json:"x5c,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.7
+	X5T     string       `json:"x5t,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.8
+	X5TS256 string       `json:"x5t#S256,omitempty"` // https://www.rfc-editor.org/rfc/rfc7517#section-4.9
+	CRV     Crv          `json:"crv,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.1 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
+	X       string       `json:"x,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.2 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
+	Y       string       `json:"y,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.2.1.3
+	D       string       `json:"d,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.1 and https://www.rfc-editor.org/rfc/rfc7518#section-6.2.2.1 and https://www.rfc-editor.org/rfc/rfc8037.html#section-2
+	N       string       `json:"n,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.1.1
+	E       string       `json:"e,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.1.2
+	P       string       `json:"p,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.2
+	Q       string       `json:"q,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.3
+	DP      string       `json:"dp,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.4
+	DQ      string       `json:"dq,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.5
+	QI      string       `json:"qi,omitempty"`       // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.6
+	OTH     []OtherPrime `json:"oth,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7518#section-6.3.2.7
+	K       string       `json:"k,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.4.1
+	PUB     string       `json:"pub,omitempty"`      // https://www.rfc-editor.org/rfc/rfc9964#section-3
+	PRIV    string       `json:"priv,omitempty"`     // https://www.rfc-editor.org/rfc/rfc9964#section-3
 }
 
 // JWKSMarshal is used to marshal or unmarshal a JSON Web Key Set.
@@ -83,43 +66,42 @@ type JWKSMarshal struct {
 	Keys []JWKMarshal `json:"keys"`
 }
 
-// JWKSlice converts the JWKSMarshal to a []JWK.
+// JWKSlice converts the JWKSMarshal to a []JWK, validating each key with the given options.
 //
-// Keys that return ErrUnsupportedKey, such as an unknown key type or an unsupported curve, are skipped, the same as
-// the HTTP client does by default. RFC 7517 Section 5 says to ignore JWKs whose key type is not understood. Any other
-// error is returned.
-func (j JWKSMarshal) JWKSlice() ([]JWK, error) {
-	slice := make([]JWK, 0, len(j.Keys))
-	for _, key := range j.Keys {
-		marshalOptions := JWKMarshalOptions{
-			Private: true,
-		}
-		jwk, err := keyUnmarshal(key, marshalOptions, JWKValidateOptions{})
-		switch {
-		case errors.Is(err, ErrUnsupportedKey):
+// A key that cannot be used is skipped, as RFC 7517 Section 5 says to ignore JWKs whose key type is not understood, that
+// are missing required members, or whose values are out of the supported ranges. The keys returned are always the ones
+// that were not skipped. When any key is skipped, the error is a *SkippedKeysError naming each one, and errors.Is(err,
+// ErrSkippedKey) is true. No other error is returned, so a caller that tolerates skipped keys can ignore it.
+func (j JWKSMarshal) JWKSlice(marshalOptions JWKMarshalOptions, validateOptions JWKValidateOptions) ([]JWK, error) {
+	keys := make([]JWK, 0, len(j.Keys))
+	var skipped []*SkippedKeyError
+	for i, marshal := range j.Keys {
+		jwk, err := NewJWKFromMarshal(marshal, marshalOptions, validateOptions)
+		if err != nil {
+			skipped = append(skipped, &SkippedKeyError{Index: i, KID: marshal.KID, Err: err})
 			continue
-		case err != nil:
-			return nil, fmt.Errorf("failed to unmarshal JWK: %w", err)
 		}
-		slice = append(slice, jwk)
+		keys = append(keys, jwk)
 	}
-	return slice, nil
+	if len(skipped) > 0 {
+		return keys, &SkippedKeysError{Keys: skipped}
+	}
+	return keys, nil
 }
 
-// ToStorage converts the JWKSMarshal to a Storage. Unsupported keys are skipped, see JWKSlice.
-func (j JWKSMarshal) ToStorage() (Storage, error) {
-	m := NewMemoryStorage()
-	jwks, err := j.JWKSlice()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create a slice of JWK from JWKSMarshal: %w", err)
+// ToSet converts the JWKSMarshal to a Set. Keys are validated and skipped as JWKSlice does, with the same error.
+func (j JWKSMarshal) ToSet(marshalOptions JWKMarshalOptions, validateOptions JWKValidateOptions) (*Set, error) {
+	keys, err := j.JWKSlice(marshalOptions, validateOptions)
+	return NewSet(keys...), err
+}
+
+// MarshalJSON marshals the JWK Set with a "keys" array even when it holds no keys, as RFC 7517 Section 5 requires.
+func (j JWKSMarshal) MarshalJSON() ([]byte, error) {
+	type jwksMarshal JWKSMarshal
+	if j.Keys == nil {
+		j.Keys = []JWKMarshal{}
 	}
-	for _, jwk := range jwks {
-		err = m.KeyWrite(context.Background(), jwk)
-		if err != nil {
-			return nil, fmt.Errorf("failed to write JWK to storage: %w", err)
-		}
-	}
-	return m, nil
+	return json.Marshal(jwksMarshal(j))
 }
 
 func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
@@ -144,94 +126,67 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			m.D = base64.RawURLEncoding.EncodeToString(key.Bytes())
 		}
 	case *ecdsa.PrivateKey:
-		err := validateECDSAPrivateKey(key)
+		d, err := ecdsaPrivateBytes(key)
 		if err != nil {
 			return JWKMarshal{}, err
 		}
-		pub := key.PublicKey
-		m.CRV = CRV(pub.Curve.Params().Name)
-		l := uint(pub.Curve.Params().BitSize / 8)
-		if pub.Curve.Params().BitSize%8 != 0 {
-			l++
+		err = ecdsaPublicMarshal(&m, &key.PublicKey)
+		if err != nil {
+			return JWKMarshal{}, err
 		}
-		m.X = bigIntToBase64RawURL(pub.X, l)
-		m.Y = bigIntToBase64RawURL(pub.Y, l)
-		m.KTY = KtyEC
 		if options.Marshal.Private {
-			params := key.Curve.Params()
-			f, _ := params.N.Float64()
-			l = uint(math.Ceil(math.Log2(f) / 8))
-			m.D = bigIntToBase64RawURL(key.D, l)
+			m.D = base64.RawURLEncoding.EncodeToString(d)
 		}
 	case *ecdsa.PublicKey:
-		err := validateECDSAPublicKey(key)
+		err := ecdsaPublicMarshal(&m, key)
 		if err != nil {
 			return JWKMarshal{}, err
 		}
-		l := uint(key.Curve.Params().BitSize / 8)
-		if key.Curve.Params().BitSize%8 != 0 {
-			l++
-		}
-		m.CRV = CRV(key.Curve.Params().Name)
-		m.X = bigIntToBase64RawURL(key.X, l)
-		m.Y = bigIntToBase64RawURL(key.Y, l)
-		m.KTY = KtyEC
 	case ed25519.PrivateKey:
 		if len(key) != ed25519.PrivateKeySize {
 			return JWKMarshal{}, fmt.Errorf("%w: %s private key should be %d bytes", ErrInvalidKey, CrvEd25519, ed25519.PrivateKeySize)
 		}
 		pub := key.Public().(ed25519.PublicKey)
-		m.ALG = ed25519ALG(m.ALG)
+		if !ed25519.NewKeyFromSeed(key.Seed()).Public().(ed25519.PublicKey).Equal(pub) {
+			return JWKMarshal{}, fmt.Errorf("%w: %s public key does not match the private key", ErrInvalidKey, CrvEd25519)
+		}
 		m.CRV = CrvEd25519
 		m.X = base64.RawURLEncoding.EncodeToString(pub)
 		m.KTY = KtyOKP
 		if options.Marshal.Private {
-			m.D = base64.RawURLEncoding.EncodeToString(key[:32])
+			m.D = base64.RawURLEncoding.EncodeToString(key.Seed())
 		}
 	case ed25519.PublicKey:
 		if len(key) != ed25519.PublicKeySize {
 			return JWKMarshal{}, fmt.Errorf("%w: %s public key should be %d bytes", ErrInvalidKey, CrvEd25519, ed25519.PublicKeySize)
 		}
-		m.ALG = ed25519ALG(m.ALG)
 		m.CRV = CrvEd25519
 		m.X = base64.RawURLEncoding.EncodeToString(key)
 		m.KTY = KtyOKP
 	case *rsa.PrivateKey:
+		if key == nil {
+			return JWKMarshal{}, fmt.Errorf("%w: %s private key is nil", ErrInvalidKey, KtyRSA)
+		}
 		err := validateRSAPrivateKey(key)
 		if err != nil {
 			return JWKMarshal{}, err
 		}
-		pub := key.PublicKey
-		m.E = bigIntToBase64RawURL(big.NewInt(int64(pub.E)), 0)
-		m.N = bigIntToBase64RawURL(pub.N, 0)
-		m.KTY = KtyRSA
+		rsaPublicMarshal(&m, &key.PublicKey)
 		if options.Marshal.Private {
-			key = rsaPrecomputed(key)
-			m.D = bigIntToBase64RawURL(key.D, 0)
-			m.P = bigIntToBase64RawURL(key.Primes[0], 0)
-			m.Q = bigIntToBase64RawURL(key.Primes[1], 0)
-			m.DP = bigIntToBase64RawURL(key.Precomputed.Dp, 0)
-			m.DQ = bigIntToBase64RawURL(key.Precomputed.Dq, 0)
-			m.QI = bigIntToBase64RawURL(key.Precomputed.Qinv, 0)
-			if len(key.Precomputed.CRTValues) > 0 {
-				m.OTH = make([]OtherPrimes, len(key.Precomputed.CRTValues))
-				for i := 0; i < len(key.Precomputed.CRTValues); i++ {
-					m.OTH[i] = OtherPrimes{
-						D: bigIntToBase64RawURL(key.Precomputed.CRTValues[i].Exp, 0),
-						T: bigIntToBase64RawURL(key.Precomputed.CRTValues[i].Coeff, 0),
-						R: bigIntToBase64RawURL(key.Primes[i+2], 0),
-					}
-				}
+			err = rsaPrivateMarshal(&m, key)
+			if err != nil {
+				return JWKMarshal{}, err
 			}
 		}
 	case *rsa.PublicKey:
+		if key == nil {
+			return JWKMarshal{}, fmt.Errorf("%w: %s public key is nil", ErrInvalidKey, KtyRSA)
+		}
 		err := validateRSAPublicKey(key)
 		if err != nil {
 			return JWKMarshal{}, err
 		}
-		m.E = bigIntToBase64RawURL(big.NewInt(int64(key.E)), 0)
-		m.N = bigIntToBase64RawURL(key.N, 0)
-		m.KTY = KtyRSA
+		rsaPublicMarshal(&m, key)
 	case []byte:
 		if options.Marshal.Private {
 			m.KTY = KtyOct
@@ -275,47 +230,48 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		if marshal.CRV == "" || marshal.X == "" || marshal.Y == "" {
 			return JWK{}, fmt.Errorf(`%w: %s requires parameters "crv", "x", and "y"`, ErrKeyUnmarshalParameter, KtyEC)
 		}
-		x, err := base64urlTrailingPadding(marshal.X)
-		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "x": %w`, KtyEC, err)
-		}
-		y, err := base64urlTrailingPadding(marshal.Y)
-		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "y": %w`, KtyEC, err)
-		}
-		publicKey := &ecdsa.PublicKey{
-			X: new(big.Int).SetBytes(x),
-			Y: new(big.Int).SetBytes(y),
-		}
+		var curve elliptic.Curve
 		switch marshal.CRV {
 		case CrvP256:
-			publicKey.Curve = elliptic.P256()
+			curve = elliptic.P256()
 		case CrvP384:
-			publicKey.Curve = elliptic.P384()
+			curve = elliptic.P384()
 		case CrvP521:
-			publicKey.Curve = elliptic.P521()
+			curve = elliptic.P521()
 		default:
 			return JWK{}, fmt.Errorf("%w: %w: unsupported curve type %q", ErrKeyUnmarshalParameter, ErrUnsupportedKey, marshal.CRV)
 		}
-		err = validateECDSAPublicKey(publicKey)
+		size := (curve.Params().BitSize + 7) / 8
+		x, err := ecFixedSize(marshal.X, "x", size)
 		if err != nil {
-			return JWK{}, fmt.Errorf("%w: %w", ErrKeyUnmarshalParameter, err)
+			return JWK{}, err
+		}
+		y, err := ecFixedSize(marshal.Y, "y", size)
+		if err != nil {
+			return JWK{}, err
+		}
+		point := make([]byte, 0, 1+2*size)
+		point = append(point, 4)
+		point = append(point, x...)
+		point = append(point, y...)
+		publicKey, err := ecdsa.ParseUncompressedPublicKey(curve, point)
+		if err != nil {
+			return JWK{}, fmt.Errorf(`%w: %w: %s key parameters "x" and "y": %w`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyEC, err)
 		}
 		marshalCopy.CRV = marshal.CRV
 		marshalCopy.X = marshal.X
 		marshalCopy.Y = marshal.Y
 		if options.Private && marshal.D != "" {
-			d, err := base64urlTrailingPadding(marshal.D)
+			d, err := ecFixedSize(marshal.D, "d", size)
 			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "d": %w`, KtyEC, err)
+				return JWK{}, err
 			}
-			privateKey := &ecdsa.PrivateKey{
-				PublicKey: *publicKey,
-				D:         new(big.Int).SetBytes(d),
-			}
-			err = validateECDSAPrivateKey(privateKey)
+			privateKey, err := ecdsa.ParseRawPrivateKey(curve, d)
 			if err != nil {
-				return JWK{}, fmt.Errorf("%w: %w", ErrKeyUnmarshalParameter, err)
+				return JWK{}, fmt.Errorf(`%w: %w: %s key parameter "d": %w`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyEC, err)
+			}
+			if !privateKey.PublicKey.Equal(publicKey) {
+				return JWK{}, fmt.Errorf(`%w: %w: %s key parameters "x" and "y" do not match "d"`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyEC)
 			}
 			key = privateKey
 			marshalCopy.D = marshal.D
@@ -328,7 +284,7 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		}
 		public, err := base64urlTrailingPadding(marshal.X)
 		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "x": %w`, KtyOKP, err)
+			return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "x": %w`, ErrKeyUnmarshalParameter, KtyOKP, err)
 		}
 		marshalCopy.CRV = marshal.CRV
 		marshalCopy.X = marshal.X
@@ -336,7 +292,7 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		if options.Private && marshal.D != "" {
 			private, err = base64urlTrailingPadding(marshal.D)
 			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "d": %w`, KtyOKP, err)
+				return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "d": %w`, ErrKeyUnmarshalParameter, KtyOKP, err)
 			}
 		}
 		switch marshal.CRV {
@@ -345,11 +301,14 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 				return JWK{}, fmt.Errorf("%w: %s key should be %d bytes", ErrKeyUnmarshalParameter, KtyOKP, ed25519.PublicKeySize)
 			}
 			if options.Private && marshal.D != "" {
-				private = append(private, public...)
-				if len(private) != ed25519.PrivateKeySize {
-					return JWK{}, fmt.Errorf("%w: %s key should be %d bytes", ErrKeyUnmarshalParameter, KtyOKP, ed25519.PrivateKeySize)
+				if len(private) != ed25519.SeedSize {
+					return JWK{}, fmt.Errorf(`%w: %s with curve %s key parameter "d" should be %d bytes`, ErrKeyUnmarshalParameter, KtyOKP, CrvEd25519, ed25519.SeedSize)
 				}
-				key = ed25519.PrivateKey(private)
+				privateKey := ed25519.NewKeyFromSeed(private)
+				if !privateKey.Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(public)) {
+					return JWK{}, fmt.Errorf(`%w: %w: %s with curve %s key parameter "x" does not match "d"`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyOKP, CrvEd25519)
+				}
+				key = privateKey
 				marshalCopy.D = marshal.D
 			} else {
 				key = ed25519.PublicKey(public)
@@ -364,15 +323,19 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 				if len(private) != x25519PrivateKeySize {
 					return JWK{}, fmt.Errorf("%w: %s with curve %s private key should be %d bytes", ErrKeyUnmarshalParameter, KtyOKP, CrvX25519, x25519PrivateKeySize)
 				}
-				key, err = ecdh.X25519().NewPrivateKey(private)
+				privateKey, err := ecdh.X25519().NewPrivateKey(private)
 				if err != nil {
-					return JWK{}, fmt.Errorf("failed to create X25519 private key: %w", err)
+					return JWK{}, fmt.Errorf("%w: %w: failed to create X25519 private key: %w", ErrKeyUnmarshalParameter, ErrInvalidKey, err)
 				}
+				if !bytes.Equal(privateKey.PublicKey().Bytes(), public) {
+					return JWK{}, fmt.Errorf(`%w: %w: %s with curve %s key parameter "x" does not match "d"`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyOKP, CrvX25519)
+				}
+				key = privateKey
 				marshalCopy.D = marshal.D
 			} else {
 				key, err = ecdh.X25519().NewPublicKey(public)
 				if err != nil {
-					return JWK{}, fmt.Errorf("failed to create X25519 public key: %w", err)
+					return JWK{}, fmt.Errorf("%w: %w: failed to create X25519 public key: %w", ErrKeyUnmarshalParameter, ErrInvalidKey, err)
 				}
 			}
 		default:
@@ -384,88 +347,30 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		}
 		n, err := base64urlTrailingPadding(marshal.N)
 		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "n": %w`, KtyRSA, err)
+			return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "n": %w`, ErrKeyUnmarshalParameter, KtyRSA, err)
 		}
 		e, err := base64urlTrailingPadding(marshal.E)
 		if err != nil {
-			return JWK{}, fmt.Errorf(`failed to decode %s key parameter "e": %w`, KtyRSA, err)
+			return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "e": %w`, ErrKeyUnmarshalParameter, KtyRSA, err)
+		}
+		exponent := new(big.Int).SetBytes(e)
+		if exponent.BitLen() > 31 {
+			return JWK{}, fmt.Errorf(`%w: %w: %s key parameter "e" is out of range`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyRSA)
 		}
 		publicKey := rsa.PublicKey{
 			N: new(big.Int).SetBytes(n),
-			E: int(new(big.Int).SetBytes(e).Uint64()),
+			E: int(exponent.Int64()),
+		}
+		err = validateRSAPublicKey(&publicKey)
+		if err != nil {
+			return JWK{}, fmt.Errorf("%w: %w", ErrKeyUnmarshalParameter, err)
 		}
 		marshalCopy.N = marshal.N
 		marshalCopy.E = marshal.E
-		if options.Private && marshal.D != "" && marshal.P != "" && marshal.Q != "" && marshal.DP != "" && marshal.DQ != "" && marshal.QI != "" { // TODO Only "d" is required, but if one of the others is present, they all must be.
-			d, err := base64urlTrailingPadding(marshal.D)
+		if options.Private && rsaHasPrivate(marshal) {
+			privateKey, err := rsaPrivateUnmarshal(marshal, publicKey)
 			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "d": %w`, KtyRSA, err)
-			}
-			p, err := base64urlTrailingPadding(marshal.P)
-			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "p": %w`, KtyRSA, err)
-			}
-			q, err := base64urlTrailingPadding(marshal.Q)
-			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "q": %w`, KtyRSA, err)
-			}
-			dp, err := base64urlTrailingPadding(marshal.DP)
-			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "dp": %w`, KtyRSA, err)
-			}
-			dq, err := base64urlTrailingPadding(marshal.DQ)
-			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "dq": %w`, KtyRSA, err)
-			}
-			qi, err := base64urlTrailingPadding(marshal.QI)
-			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "qi": %w`, KtyRSA, err)
-			}
-			var oth []rsa.CRTValue
-			primes := []*big.Int{
-				new(big.Int).SetBytes(p),
-				new(big.Int).SetBytes(q),
-			}
-			if len(marshal.OTH) > 0 {
-				oth = make([]rsa.CRTValue, len(marshal.OTH))
-				for i, otherPrimes := range marshal.OTH {
-					if otherPrimes.R == "" || otherPrimes.D == "" || otherPrimes.T == "" {
-						return JWK{}, fmt.Errorf(`%w: %s requires parameters "r", "d", and "t" for each "oth"`, ErrKeyUnmarshalParameter, KtyRSA)
-					}
-					othD, err := base64urlTrailingPadding(otherPrimes.D)
-					if err != nil {
-						return JWK{}, fmt.Errorf(`failed to decode %s key parameter "d": %w`, KtyRSA, err)
-					}
-					othT, err := base64urlTrailingPadding(otherPrimes.T)
-					if err != nil {
-						return JWK{}, fmt.Errorf(`failed to decode %s key parameter "t": %w`, KtyRSA, err)
-					}
-					othR, err := base64urlTrailingPadding(otherPrimes.R)
-					if err != nil {
-						return JWK{}, fmt.Errorf(`failed to decode %s key parameter "r": %w`, KtyRSA, err)
-					}
-					primes = append(primes, new(big.Int).SetBytes(othR))
-					oth[i] = rsa.CRTValue{
-						Exp:   new(big.Int).SetBytes(othD),
-						Coeff: new(big.Int).SetBytes(othT),
-						R:     new(big.Int).SetBytes(othR),
-					}
-				}
-			}
-			privateKey := &rsa.PrivateKey{
-				PublicKey: publicKey,
-				D:         new(big.Int).SetBytes(d),
-				Primes:    primes,
-				Precomputed: rsa.PrecomputedValues{
-					Dp:        new(big.Int).SetBytes(dp),
-					Dq:        new(big.Int).SetBytes(dq),
-					Qinv:      new(big.Int).SetBytes(qi),
-					CRTValues: oth,
-				},
-			}
-			err = privateKey.Validate()
-			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to validate %s key: %w`, KtyRSA, err)
+				return JWK{}, err
 			}
 			key = privateKey
 			marshalCopy.D = marshal.D
@@ -495,7 +400,7 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 			}
 			k, err := base64urlTrailingPadding(marshal.K)
 			if err != nil {
-				return JWK{}, fmt.Errorf(`failed to decode %s key parameter "k": %w`, KtyOct, err)
+				return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "k": %w`, ErrKeyUnmarshalParameter, KtyOct, err)
 			}
 			key = k
 			marshalCopy.K = marshal.K
@@ -506,15 +411,21 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 		return JWK{}, fmt.Errorf("%w: %s (kty)", ErrUnsupportedKey, marshal.KTY)
 	}
 	marshalCopy.KTY = marshal.KTY
+	if !validateOptions.SkipAll {
+		err := algFits(marshal.ALG, marshalCopy.KTY, marshalCopy.CRV)
+		if err != nil {
+			return JWK{}, fmt.Errorf("%w: %w: %w", ErrKeyUnmarshalParameter, ErrUnsupportedKey, err)
+		}
+	}
 	x5c := make([]*x509.Certificate, len(marshal.X5C))
 	for i, cert := range marshal.X5C {
 		raw, err := base64.StdEncoding.DecodeString(cert)
 		if err != nil {
-			return JWK{}, fmt.Errorf("failed to Base64 decode X.509 certificate: %w", err)
+			return JWK{}, fmt.Errorf("%w: failed to Base64 decode X.509 certificate: %w", ErrKeyUnmarshalParameter, err)
 		}
 		x5c[i], err = x509.ParseCertificate(raw)
 		if err != nil {
-			return JWK{}, fmt.Errorf("failed to parse X.509 certificate: %w", err)
+			return JWK{}, fmt.Errorf("%w: failed to parse X.509 certificate: %w", ErrKeyUnmarshalParameter, err)
 		}
 	}
 	jwkX509 := JWKX509Options{
@@ -561,26 +472,103 @@ func base64urlTrailingPadding(s string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(s)
 }
 
-func validateECDSAPublicKey(pub *ecdsa.PublicKey) error {
-	if pub.Curve == nil || pub.X == nil || pub.Y == nil || !pub.Curve.IsOnCurve(pub.X, pub.Y) {
-		return fmt.Errorf("%w: %s point is not on the specified curve", ErrInvalidKey, KtyEC)
+// ecFixedSize decodes an EC coordinate or private key, given as the parameter named param, to exactly size bytes. RFC
+// 7518 Section 6.2.1.2 fixes the size, but some producers drop leading zero bytes or add them, so a short value is
+// left-padded with zeros, and leading zero bytes past the size are removed.
+func ecFixedSize(s, param string, size int) ([]byte, error) {
+	b, err := base64urlTrailingPadding(s)
+	if err != nil {
+		return nil, fmt.Errorf(`%w: failed to decode %s key parameter %q: %w`, ErrKeyUnmarshalParameter, KtyEC, param, err)
 	}
-	return nil
+	if len(b) > size {
+		extra := b[:len(b)-size]
+		if !bytes.Equal(extra, make([]byte, len(extra))) {
+			return nil, fmt.Errorf(`%w: %w: %s key parameter %q is too long for the curve`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyEC, param)
+		}
+		return b[len(extra):], nil
+	}
+	fixed := make([]byte, size)
+	copy(fixed[size-len(b):], b)
+	return fixed, nil
 }
 
-func validateECDSAPrivateKey(key *ecdsa.PrivateKey) error {
-	err := validateECDSAPublicKey(&key.PublicKey)
+// ecCrv returns the JWK curve of an ECDSA curve. RFC 7518 Section 6.2.1.1 registers only P-256, P-384, and P-521 for EC
+// keys that this package marshals.
+func ecCrv(curve elliptic.Curve) (Crv, error) {
+	switch curve {
+	case nil:
+		return "", fmt.Errorf("%w: %s key has no curve", ErrInvalidKey, KtyEC)
+	case elliptic.P256():
+		return CrvP256, nil
+	case elliptic.P384():
+		return CrvP384, nil
+	case elliptic.P521():
+		return CrvP521, nil
+	}
+	name := "unknown"
+	if params := curve.Params(); params != nil {
+		name = params.Name
+	}
+	return "", fmt.Errorf("%w: %s curve %s", ErrUnsupportedKey, KtyEC, name)
+}
+
+// ecPointMarshal sets the "x" and "y" of an uncompressed point, 0x04 || X || Y.
+func ecPointMarshal(m *JWKMarshal, crv Crv, point []byte) {
+	l := (len(point) - 1) / 2
+	m.KTY = KtyEC
+	m.CRV = crv
+	m.X = base64.RawURLEncoding.EncodeToString(point[1 : 1+l])
+	m.Y = base64.RawURLEncoding.EncodeToString(point[1+l:])
+}
+
+func ecdsaPublicMarshal(m *JWKMarshal, pub *ecdsa.PublicKey) error {
+	if pub == nil {
+		return fmt.Errorf("%w: %s public key is nil", ErrInvalidKey, KtyEC)
+	}
+	crv, err := ecCrv(pub.Curve)
 	if err != nil {
 		return err
 	}
-	if key.D == nil || key.D.Sign() != 1 || key.D.Cmp(key.Curve.Params().N) >= 0 {
-		return fmt.Errorf(`%w: %s key parameter "d" is out of range for the specified curve`, ErrInvalidKey, KtyEC)
+	if pub.X == nil || pub.Y == nil { //nolint:staticcheck // Bytes panics on a nil coordinate.
+		return fmt.Errorf("%w: %s public key has no point", ErrInvalidKey, KtyEC)
 	}
+	point, err := pub.Bytes()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidKey, err)
+	}
+	ecPointMarshal(m, crv, point)
 	return nil
 }
 
+// ecdsaPrivateBytes returns the fixed-size private key of RFC 7518 Section 6.2.2.1 after checking that the key's public
+// point is the one its private key derives, which PrivateKey.Bytes does not check.
+func ecdsaPrivateBytes(key *ecdsa.PrivateKey) ([]byte, error) {
+	if key == nil {
+		return nil, fmt.Errorf("%w: %s private key is nil", ErrInvalidKey, KtyEC)
+	}
+	_, err := ecCrv(key.Curve)
+	if err != nil {
+		return nil, err
+	}
+	if key.D == nil || key.X == nil || key.Y == nil { //nolint:staticcheck // Bytes and Equal panic on a nil value.
+		return nil, fmt.Errorf("%w: %s private key is incomplete", ErrInvalidKey, KtyEC)
+	}
+	d, err := key.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidKey, err)
+	}
+	derived, err := ecdsa.ParseRawPrivateKey(key.Curve, d)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidKey, err)
+	}
+	if !derived.PublicKey.Equal(&key.PublicKey) {
+		return nil, fmt.Errorf("%w: %s public key does not match the private key", ErrInvalidKey, KtyEC)
+	}
+	return d, nil
+}
+
 func validateRSAPublicKey(pub *rsa.PublicKey) error {
-	if pub.N == nil {
+	if pub.N == nil || pub.N.Sign() != 1 {
 		return fmt.Errorf(`%w: %s key parameter "n" is required`, ErrInvalidKey, KtyRSA)
 	}
 	if pub.E < 2 || pub.E > math.MaxInt32 {
@@ -600,9 +588,29 @@ func validateRSAPrivateKey(key *rsa.PrivateKey) error {
 	if len(key.Primes) < 2 {
 		return fmt.Errorf("%w: %s key requires at least 2 primes", ErrInvalidKey, KtyRSA)
 	}
+	one := big.NewInt(1)
+	if key.D.Cmp(one) <= 0 {
+		return fmt.Errorf(`%w: %s key parameter "d" is out of range`, ErrInvalidKey, KtyRSA)
+	}
+	// crypto/rsa does not check keys of more than two primes, so the checks of RFC 8017 Section 3.2 are made here: the
+	// primes multiply to "n", and "d" is the inverse of "e" modulo each prime minus one.
+	modulus := big.NewInt(1)
 	for _, prime := range key.Primes {
 		if prime == nil {
 			return fmt.Errorf("%w: %s key has a nil prime", ErrInvalidKey, KtyRSA)
+		}
+		if prime.Cmp(one) <= 0 {
+			return fmt.Errorf("%w: %s key has a prime out of range", ErrInvalidKey, KtyRSA)
+		}
+		modulus.Mul(modulus, prime)
+	}
+	if modulus.Cmp(key.N) != 0 {
+		return fmt.Errorf(`%w: %s key primes do not multiply to "n"`, ErrInvalidKey, KtyRSA)
+	}
+	de := new(big.Int).Mul(big.NewInt(int64(key.E)), key.D)
+	for _, prime := range key.Primes {
+		if new(big.Int).Mod(de, new(big.Int).Sub(prime, one)).Cmp(one) != 0 {
+			return fmt.Errorf(`%w: %s key parameter "d" is not the inverse of "e" for every prime`, ErrInvalidKey, KtyRSA)
 		}
 	}
 	err = key.Validate()
@@ -612,30 +620,138 @@ func validateRSAPrivateKey(key *rsa.PrivateKey) error {
 	return nil
 }
 
-// rsaPrecomputed returns a key whose precomputed values are complete enough to marshal. The given
-// key is never mutated; if its precomputed values are absent or incomplete, a shallow copy is
-// precomputed instead so concurrent users of the original key do not race.
-func rsaPrecomputed(key *rsa.PrivateKey) *rsa.PrivateKey {
-	pre := key.Precomputed
-	complete := pre.Dp != nil && pre.Dq != nil && pre.Qinv != nil && len(pre.CRTValues) == len(key.Primes)-2
-	if complete {
-		for _, crt := range pre.CRTValues {
-			if crt.Exp == nil || crt.Coeff == nil || crt.R == nil {
-				complete = false
-				break
-			}
+func rsaPublicMarshal(m *JWKMarshal, pub *rsa.PublicKey) {
+	m.KTY = KtyRSA
+	m.N = base64.RawURLEncoding.EncodeToString(pub.N.Bytes())
+	m.E = base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes())
+}
+
+// rsaPrivateMarshal sets the private parameters of a validated RSA key. The CRT values of RFC 7518 Section 6.3.2 are
+// computed from "d" and the primes, so the key's Precomputed field is neither read nor written.
+func rsaPrivateMarshal(m *JWKMarshal, key *rsa.PrivateKey) error {
+	one := big.NewInt(1)
+	exponent := func(prime *big.Int) string {
+		return base64.RawURLEncoding.EncodeToString(new(big.Int).Mod(key.D, new(big.Int).Sub(prime, one)).Bytes())
+	}
+	p, q := key.Primes[0], key.Primes[1]
+	qi := new(big.Int).ModInverse(q, p)
+	if qi == nil {
+		return fmt.Errorf(`%w: %s key primes "p" and "q" are not coprime`, ErrInvalidKey, KtyRSA)
+	}
+	m.D = base64.RawURLEncoding.EncodeToString(key.D.Bytes())
+	m.P = base64.RawURLEncoding.EncodeToString(p.Bytes())
+	m.Q = base64.RawURLEncoding.EncodeToString(q.Bytes())
+	m.DP = exponent(p)
+	m.DQ = exponent(q)
+	m.QI = base64.RawURLEncoding.EncodeToString(qi.Bytes())
+	m.OTH = nil
+	product := new(big.Int).Mul(p, q)
+	for i, r := range key.Primes[2:] {
+		t := new(big.Int).ModInverse(product, r)
+		if t == nil {
+			return fmt.Errorf(`%w: %s key prime %d in "oth" is not coprime with the primes before it`, ErrInvalidKey, KtyRSA, i)
+		}
+		m.OTH = append(m.OTH, OtherPrime{
+			R: base64.RawURLEncoding.EncodeToString(r.Bytes()),
+			D: exponent(r),
+			T: base64.RawURLEncoding.EncodeToString(t.Bytes()),
+		})
+		product.Mul(product, r)
+	}
+	return nil
+}
+
+// rsaHasPrivate reports whether an RSA JWK has any private key parameter.
+func rsaHasPrivate(m JWKMarshal) bool {
+	return m.D != "" || m.P != "" || m.Q != "" || m.DP != "" || m.DQ != "" || m.QI != "" || len(m.OTH) > 0
+}
+
+// rsaPrivateUnmarshal returns the RSA private key of a JWK. RFC 7518 Section 6.3.2 requires "d" and, once any of "p",
+// "q", "dp", "dq", and "qi" is present, all of them. A key of "d" alone is valid JSON but unsupported, since crypto/rsa
+// needs the primes. Every CRT value must match the one "d" and the primes give.
+func rsaPrivateUnmarshal(marshal JWKMarshal, publicKey rsa.PublicKey) (*rsa.PrivateKey, error) {
+	if marshal.D == "" {
+		return nil, fmt.Errorf(`%w: %s private key requires parameter "d"`, ErrKeyUnmarshalParameter, KtyRSA)
+	}
+	crt := []string{marshal.P, marshal.Q, marshal.DP, marshal.DQ, marshal.QI}
+	present := 0
+	for _, v := range crt {
+		if v != "" {
+			present++
 		}
 	}
-	if complete {
-		return key
+	if present == 0 && len(marshal.OTH) == 0 {
+		return nil, fmt.Errorf(`%w: %w: %s private key with "d" alone: the primes are required`, ErrKeyUnmarshalParameter, ErrUnsupportedKey, KtyRSA)
 	}
-	c := &rsa.PrivateKey{
-		PublicKey: key.PublicKey,
-		D:         key.D,
-		Primes:    key.Primes,
+	if present != len(crt) {
+		return nil, fmt.Errorf(`%w: %s private key requires all of "p", "q", "dp", "dq", and "qi" once any is present`, ErrKeyUnmarshalParameter, KtyRSA)
 	}
-	c.Precompute()
-	return c
+	decode := func(param, s string) (*big.Int, error) {
+		b, err := base64urlTrailingPadding(s)
+		if err != nil {
+			return nil, fmt.Errorf(`%w: failed to decode %s key parameter %q: %w`, ErrKeyUnmarshalParameter, KtyRSA, param, err)
+		}
+		return new(big.Int).SetBytes(b), nil
+	}
+	d, err := decode("d", marshal.D)
+	if err != nil {
+		return nil, err
+	}
+	primes := make([]*big.Int, 0, 2+len(marshal.OTH))
+	for _, prime := range []struct{ param, value string }{{"p", marshal.P}, {"q", marshal.Q}} {
+		v, err := decode(prime.param, prime.value)
+		if err != nil {
+			return nil, err
+		}
+		primes = append(primes, v)
+	}
+	for _, o := range marshal.OTH {
+		if o.R == "" || o.D == "" || o.T == "" {
+			return nil, fmt.Errorf(`%w: %s requires parameters "r", "d", and "t" for each "oth"`, ErrKeyUnmarshalParameter, KtyRSA)
+		}
+		r, err := decode("r", o.R)
+		if err != nil {
+			return nil, err
+		}
+		primes = append(primes, r)
+	}
+	key := &rsa.PrivateKey{
+		PublicKey: publicKey,
+		D:         d,
+		Primes:    primes,
+	}
+	key.Precompute()
+	err = validateRSAPrivateKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrKeyUnmarshalParameter, err)
+	}
+	computed := JWKMarshal{}
+	err = rsaPrivateMarshal(&computed, key)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrKeyUnmarshalParameter, err)
+	}
+	given := []struct{ param, value, computed string }{
+		{"dp", marshal.DP, computed.DP},
+		{"dq", marshal.DQ, computed.DQ},
+		{"qi", marshal.QI, computed.QI},
+	}
+	for i, o := range marshal.OTH {
+		given = append(given,
+			struct{ param, value, computed string }{fmt.Sprintf(`"oth" %d "d"`, i), o.D, computed.OTH[i].D},
+			struct{ param, value, computed string }{fmt.Sprintf(`"oth" %d "t"`, i), o.T, computed.OTH[i].T},
+		)
+	}
+	for _, g := range given {
+		v, err := decode(g.param, g.value)
+		if err != nil {
+			return nil, err
+		}
+		c, _ := decode(g.param, g.computed)
+		if v.Cmp(c) != 0 {
+			return nil, fmt.Errorf(`%w: %w: %s key parameter %s does not match "d" and the primes`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyRSA, g.param)
+		}
+	}
+	return key, nil
 }
 
 // ecdhPublicMarshal sets the public parameters of an ECDH key. X25519 keys are OKP keys. P-256, P-384, and P-521 keys
@@ -652,42 +768,28 @@ func ecdhPublicMarshal(m *JWKMarshal, key *ecdh.PublicKey) error {
 		m.CRV = CrvX25519
 		m.KTY = KtyOKP
 		m.X = base64.RawURLEncoding.EncodeToString(pub)
-		return nil
 	case ecdh.P256():
-		m.CRV = CrvP256
+		ecPointMarshal(m, CrvP256, pub)
 	case ecdh.P384():
-		m.CRV = CrvP384
+		ecPointMarshal(m, CrvP384, pub)
 	case ecdh.P521():
-		m.CRV = CrvP521
+		ecPointMarshal(m, CrvP521, pub)
 	default:
 		return fmt.Errorf("%w: ECDH curve %s", ErrUnsupportedKey, key.Curve())
 	}
-	// NIST curve public keys are uncompressed points: 0x04 || X || Y.
-	l := (len(pub) - 1) / 2
-	m.KTY = KtyEC
-	m.X = base64.RawURLEncoding.EncodeToString(pub[1 : 1+l])
-	m.Y = base64.RawURLEncoding.EncodeToString(pub[1+l:])
 	return nil
 }
 
-// ed25519ALG keeps Ed25519 when it is asked for and otherwise gives EdDSA, the default for compatibility with verifiers
-// that predate RFC 9864.
-func ed25519ALG(alg ALG) ALG {
-	if alg == AlgEd25519 {
-		return AlgEd25519
-	}
-	return AlgEdDSA
-}
-
-// keyALG returns the alg for a key whose type fixes it, or the given alg for any other key. An Ed25519 key takes EdDSA
-// or Ed25519, and an ML-DSA key takes the alg of its parameter set.
-func keyALG(key any, alg ALG) (ALG, error) {
+// keyALG returns the alg to write for a key: the given one, or the one the key implies when none is given. An Ed25519
+// key defaults to Ed25519, as RFC 9864 Section 2.2 deprecates EdDSA, and an ML-DSA key's alg is fixed by its parameter
+// set.
+func keyALG(key any, alg Alg) (Alg, error) {
 	switch key.(type) {
 	case ed25519.PrivateKey, ed25519.PublicKey:
-		if alg != "" && alg != AlgEdDSA && alg != AlgEd25519 {
-			return "", fmt.Errorf("%w: invalid ALG for Ed25519 key: %q", ErrOptions, alg)
+		if alg == "" {
+			return AlgEd25519, nil
 		}
-		return ed25519ALG(alg), nil
+		return alg, nil
 	}
 	fixed, ok := mldsaALG(key)
 	if !ok || fixed == "" {
@@ -697,15 +799,4 @@ func keyALG(key any, alg ALG) (ALG, error) {
 		return "", fmt.Errorf("%w: invalid ALG for %s key: %q", ErrOptions, fixed, alg)
 	}
 	return fixed, nil
-}
-
-func bigIntToBase64RawURL(i *big.Int, l uint) string {
-	var b []byte
-	if l != 0 {
-		b = make([]byte, l)
-		i.FillBytes(b)
-	} else {
-		b = i.Bytes()
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
 }
