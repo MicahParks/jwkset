@@ -70,9 +70,9 @@ client, err := jwksclient.New(ctx, jwksclient.Options{
   ([RFC 9111 Section 4.2.3](https://www.rfc-editor.org/rfc/rfc9111#section-4.2.3)). A short or used-up `max-age`
   (`max-age=0`, an `Age` at least the `max-age`, or `no-cache` beside it) refreshes at the one-minute floor. No
   `max-age`, an invalid one, or `no-store` leaves the schedule at `RefreshInterval`.
-* **Unknown key IDs.** When no source has a key ID, `KeyRead` refreshes every source and looks again, as
-  [OpenID Connect Core 1.0 Section 10.1.1](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)
-  describes for a signer that rotated its keys. That refresh starts at most once per `Options.RefreshUnknownKIDMin`
+* **Unknown key IDs.** When no source has a key ID, `KeyRead` refreshes every source and looks again as each fetch ends,
+  as [OpenID Connect Core 1.0 Section 10.1.1](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)
+  describes for a signer that rotated its keys, so a slow source does not delay a key another one has. That refresh starts at most once per `Options.RefreshUnknownKIDMin`
   (default five minutes; negative turns it off). Callers that miss at the same time share it, a source already being
   fetched is not fetched twice, and a caller that misses within the interval gets `jwkset.ErrKeyNotFound` at once.
 * **Skipped keys.** An HTTP source reads public key material only, so symmetric `oct` keys are skipped. Set

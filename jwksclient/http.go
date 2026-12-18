@@ -137,9 +137,7 @@ func (h *httpSource) Fetch(ctx context.Context) (Fetched, error) {
 	if h.maxBytes > 0 && int64(len(raw)) > h.maxBytes {
 		return Fetched{}, fmt.Errorf("%w: %q sent more than %d bytes", ErrResponseTooLarge, h.url, h.maxBytes)
 	}
-	var set struct {
-		Keys *[]jwkset.JWKMarshal `json:"keys"`
-	}
+	var set jwkset.JWKSMarshal
 	err = json.Unmarshal(raw, &set)
 	if err != nil {
 		return Fetched{}, fmt.Errorf("failed to decode JWK Set from %q: %w", h.url, err)
@@ -148,7 +146,7 @@ func (h *httpSource) Fetch(ctx context.Context) (Fetched, error) {
 	if set.Keys == nil {
 		return Fetched{}, fmt.Errorf("JWK Set from %q has no \"keys\" member", h.url)
 	}
-	keys, err := jwkset.JWKSMarshal{Keys: *set.Keys}.JWKSlice(h.marshalOptions, h.validateOptions)
+	keys, err := set.JWKSlice(h.marshalOptions, h.validateOptions)
 	skipped, isSkipped := errors.AsType[*jwkset.SkippedKeysError](err)
 	if err != nil && (!isSkipped || h.requireAllKeys) {
 		return Fetched{}, fmt.Errorf("invalid JWK Set from %q: %w", h.url, err)

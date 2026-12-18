@@ -246,7 +246,7 @@ func TestUnknownKIDRefreshJoinsInFlight(t *testing.T) {
 		t.Fatalf("Expected the refresh in flight, even after the minimum interval.")
 	}
 	close(src.gate)
-	if err := first.wait(context.Background()); err != nil {
+	if err := first.wait(context.Background(), nil); err != nil {
 		t.Fatalf("Failed to refresh. %s", err)
 	}
 
@@ -254,7 +254,7 @@ func TestUnknownKIDRefreshJoinsInFlight(t *testing.T) {
 	if !ok || next == first {
 		t.Fatalf("Expected a new refresh, since the last started 10 minutes ago.")
 	}
-	if err := next.wait(context.Background()); err != nil {
+	if err := next.wait(context.Background(), nil); err != nil {
 		t.Fatalf("Failed to refresh. %s", err)
 	}
 	if _, ok = c.unknownKIDRefresh(); ok {
@@ -328,6 +328,47 @@ func TestKeyReadUnknownKIDPartialFailure(t *testing.T) {
 	}
 }
 
+// TestKeyReadUnknownKIDSlowSource checks that a key one source has is returned while another source's fetch hangs.
+func TestKeyReadUnknownKIDSlowSource(t *testing.T) {
+	for name, slowFirst := range map[string]bool{"SlowFirst": true, "SlowLast": false} {
+		t.Run(name, func(t *testing.T) {
+			rotated := newGatedSource(nil, []jwkset.JWK{newTestJWK(t, "b", "b")})
+			slow := newGatedSource(nil, []jwkset.JWK{newTestJWK(t, "c", "c")})
+			sources := []Source{rotated, slow}
+			if slowFirst {
+				slices.Reverse(sources)
+			}
+			c, _, _ := newTestClient(t, Options{Sources: sources})
+
+			results := make(chan error, 2)
+			read := func(kid string) {
+				keys, err := c.KeyRead(context.Background(), kid)
+				if err == nil && !slices.Equal(keyStrings(keys), []string{kid}) {
+					err = fmt.Errorf("unexpected keys %v", keyStrings(keys))
+				}
+				results <- err
+			}
+			go read("b")
+			<-rotated.started
+			<-slow.started
+			close(rotated.gate)
+			if err := <-results; err != nil {
+				t.Fatalf("Failed to read the key while the other source hangs. %s", err)
+			}
+
+			// A caller whose key only the slow source has still waits for it.
+			go read("c")
+			close(slow.gate)
+			if err := <-results; err != nil {
+				t.Fatalf("Failed to read the slow source's key. %s", err)
+			}
+			if rotated.calls.Load() != 2 || slow.calls.Load() != 2 {
+				t.Fatalf("Expected one refresh, got %d and %d fetches.", rotated.calls.Load(), slow.calls.Load())
+			}
+		})
+	}
+}
+
 func TestKeyReadContextEnds(t *testing.T) {
 	src := newGatedSource(nil, []jwkset.JWK{newTestJWK(t, "b", "b")})
 	c, _, _ := newTestClient(t, Options{Sources: []Source{src}})
@@ -349,7 +390,7 @@ func TestKeyReadContextEnds(t *testing.T) {
 	c.mux.Lock()
 	shared := c.unknown
 	c.mux.Unlock()
-	if err = shared.wait(context.Background()); err != nil {
+	if err = shared.wait(context.Background(), nil); err != nil {
 		t.Fatalf("Expected the shared refresh to go on without the caller. %s", err)
 	}
 	keys, err := c.KeyRead(context.Background(), "b")
@@ -387,7 +428,7 @@ func TestRefreshJoinsInFlight(t *testing.T) {
 	}
 	close(other.gate)
 	for _, r := range []*refresh{first, second} {
-		if err := r.wait(context.Background()); err != nil {
+		if err := r.wait(context.Background(), nil); err != nil {
 			t.Fatalf("Failed to refresh. %s", err)
 		}
 		if !r.done() {

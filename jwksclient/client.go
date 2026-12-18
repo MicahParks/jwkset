@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"reflect"
 	"sync"
 	"time"
 
@@ -143,7 +144,7 @@ func newClient(ctx context.Context, o Options, clk clock, jitter func() float64)
 	}
 	// The first fetches' failures go to New's caller instead of the handler when they fail New.
 	c.holdFailures = o.RequireFirstFetch
-	err := c.refreshAll().wait(context.Background())
+	err := c.refreshAll().wait(context.Background(), nil)
 	if err != nil && o.RequireFirstFetch {
 		return nil, fmt.Errorf("first fetch failed: %w", err)
 	}
@@ -157,12 +158,17 @@ func newClient(ctx context.Context, o Options, clk clock, jitter func() float64)
 }
 
 // KeyRead returns every key with the given key ID from the sources' caches, in the order of Options.Sources. When none
-// has it, KeyRead refreshes every source and looks again, waiting for the refresh until ctx ends, unless that refresh
-// is turned off or the last one started less than Options.RefreshUnknownKIDMin ago. When no key is found, the error
-// wraps jwkset.ErrKeyNotFound, along with ctx's error if ctx ended first and the errors of any failed fetches.
+// has it, KeyRead refreshes every source, unless that refresh is turned off or the last one started less than
+// Options.RefreshUnknownKIDMin ago. It looks again as each source's fetch ends, so a slow source does not delay a key
+// another one has, and waits for the fetches until ctx ends. When no key is found, the error wraps
+// jwkset.ErrKeyNotFound, along with ctx's error if ctx ended first and the errors of any failed fetches.
 func (c *Client) KeyRead(ctx context.Context, kid string) ([]jwkset.JWK, error) {
-	keys := c.read(ctx, kid)
-	if len(keys) > 0 {
+	var keys []jwkset.JWK
+	found := func() bool {
+		keys = c.read(ctx, kid)
+		return len(keys) > 0
+	}
+	if found() {
 		return keys, nil
 	}
 	if c.refreshUnknownKIDMin < 0 {
@@ -171,11 +177,10 @@ func (c *Client) KeyRead(ctx context.Context, kid string) ([]jwkset.JWK, error) 
 	r, started := c.unknownKIDRefresh()
 	var err error
 	if started {
-		err = r.wait(ctx)
+		err = r.wait(ctx, found)
 	}
 	// Without a refresh, read again anyway: the last one may have finished since the first read.
-	keys = c.read(ctx, kid)
-	if len(keys) > 0 {
+	if found() {
 		return keys, nil
 	}
 	if !started {
@@ -203,7 +208,7 @@ func (c *Client) KeyReadAll(ctx context.Context) ([]jwkset.JWK, error) {
 // fetched again: Refresh waits for that fetch. The error joins the errors of the failed fetches, or is ctx's error if
 // ctx ended first. Each fetch replaces the source's cache on success and reschedules its next fetch either way.
 func (c *Client) Refresh(ctx context.Context) error {
-	return c.refreshAll().wait(ctx)
+	return c.refreshAll().wait(ctx, nil)
 }
 
 func (c *Client) read(ctx context.Context, kid string) []jwkset.JWK {
@@ -378,15 +383,25 @@ type refresh struct {
 	calls []*call
 }
 
-func (r *refresh) wait(ctx context.Context) error {
-	errs := make([]error, len(r.calls))
+// wait waits for every call, or until ctx ends or enough returns true. It asks enough, unless nil, each time a call ends,
+// in whatever order they do.
+func (r *refresh) wait(ctx context.Context, enough func() bool) error {
+	cases := make([]reflect.SelectCase, len(r.calls), len(r.calls)+1)
 	for i, cl := range r.calls {
-		select {
-		case <-cl.done:
-			errs[i] = cl.err
-		case <-ctx.Done():
+		cases[i] = reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(cl.done)}
+	}
+	cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(ctx.Done())})
+	errs := make([]error, len(r.calls))
+	for range r.calls {
+		i, _, _ := reflect.Select(cases)
+		if i == len(r.calls) {
 			return ctx.Err()
 		}
+		if enough != nil && enough() {
+			return nil
+		}
+		errs[i] = r.calls[i].err
+		cases[i].Chan = reflect.Value{} // Select ignores a case with a zero Chan.
 	}
 	return errors.Join(errs...)
 }
