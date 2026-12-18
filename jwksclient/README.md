@@ -63,8 +63,9 @@ client, err := jwksclient.New(ctx, jwksclient.Options{
   source whose first fetch fails does not stop `New`: it is retried in the background. Set `Options.RequireFirstFetch`
   to make `New` return that failure instead.
 * **Refresh schedule.** Each source is fetched again after its `Fetched.MaxAge`, held between one minute and
-  `Options.RefreshInterval` (default one hour), or after `RefreshInterval` when it reports none. A failed fetch is retried
-  after 10 seconds, doubling with each failure in a row, with jitter, up to `RefreshInterval`.
+  `Options.RefreshInterval` (default one hour), or after `RefreshInterval` when it reports none. A `RefreshInterval`
+  under one minute is honored and lowers that floor to match. A failed fetch is retried after 10 seconds, doubling with
+  each failure in a row, with jitter, up to `RefreshInterval`.
 * **Cache-Control.** An HTTP source's `MaxAge` is the response's `Cache-Control: max-age` less its `Age` header
   ([RFC 9111 Section 4.2.3](https://www.rfc-editor.org/rfc/rfc9111#section-4.2.3)). A short or used-up `max-age`
   (`max-age=0`, an `Age` at least the `max-age`, or `no-cache` beside it) refreshes at the one-minute floor. No

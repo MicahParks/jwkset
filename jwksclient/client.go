@@ -28,7 +28,8 @@ type Options struct {
 	// this order.
 	Sources []Source
 	// RefreshInterval is the longest a source goes between successful fetches, and the cap on the backoff after a
-	// failed one. Zero means one hour.
+	// failed one. Zero means one hour. A value under one minute is honored and lowers the one-minute floor on
+	// Fetched.MaxAge to match, so every source is fetched that often.
 	RefreshInterval time.Duration
 	// RefreshUnknownKIDMin is the shortest time between two refreshes that KeyRead starts for a key ID no source has.
 	// Zero means five minutes; a negative value turns that refresh off.
@@ -37,7 +38,8 @@ type Options struct {
 	FetchTimeout time.Duration
 	// RefreshErrorHandler receives each failed fetch and each fetch's Fetched.Skipped, whose errors wrap
 	// jwkset.ErrSkippedKey. It is called from background goroutines, possibly at once for different sources, and not
-	// after the Client's context ends. Nil drops the errors.
+	// after the Client's context ends. It runs after the callers waiting on that fetch are released, so it may call the
+	// Client's methods; a Refresh from it fetches again at once, without backoff. Nil drops the errors.
 	RefreshErrorHandler func(ctx context.Context, err error)
 	// RequireFirstFetch makes New fail when the first fetch of any source fails, returning the failed fetches' errors
 	// joined, rather than passing them to RefreshErrorHandler and retrying them in the background.
@@ -290,6 +292,10 @@ type call struct {
 func (s *source) fetch() *call {
 	s.mux.Lock()
 	defer s.mux.Unlock()
+	return s.fetchLocked()
+}
+
+func (s *source) fetchLocked() *call {
 	if s.inflight != nil {
 		return s.inflight
 	}
@@ -323,13 +329,17 @@ func (s *source) run(cl *call) {
 	}
 	if err != nil {
 		cl.err = &sourceError{index: s.index, url: s.url, err: err}
-		if !s.c.holdFailures {
+	}
+	hold := s.c.holdFailures
+	close(cl.done)
+	// Reported once the waiters are released, so a handler that calls KeyRead doesn't wait on the fetch it reports.
+	if err != nil {
+		if !hold {
 			s.c.report(cl.err)
 		}
 	} else if fetched.Skipped != nil {
 		s.c.report(&sourceError{index: s.index, url: s.url, err: fetched.Skipped})
 	}
-	close(cl.done)
 }
 
 func (s *source) schedule() {
@@ -357,12 +367,11 @@ func (s *source) schedule() {
 // fetchIfDue returns nil when a fetch since the timer was set moved the next one later.
 func (s *source) fetchIfDue() *call {
 	s.mux.Lock()
-	due := s.due
-	s.mux.Unlock()
-	if s.c.clock.now().Before(due) {
+	defer s.mux.Unlock()
+	if s.c.clock.now().Before(s.due) {
 		return nil
 	}
-	return s.fetch()
+	return s.fetchLocked()
 }
 
 type refresh struct {

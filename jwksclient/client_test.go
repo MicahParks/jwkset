@@ -290,7 +290,7 @@ func TestKeyReadUnknownKIDPartialFailure(t *testing.T) {
 				[]jwkset.JWK{newTestJWK(t, "x", "x"), newTestJWK(t, "b", "b")},
 			)
 			close(healthy.gate)
-			recorder := &errorRecorder{}
+			recorder := newErrorRecorder()
 			c, _, _ := newTestClient(t, Options{
 				Sources:             []Source{failing, healthy},
 				RefreshErrorHandler: recorder.handle,
@@ -320,7 +320,7 @@ func TestKeyReadUnknownKIDPartialFailure(t *testing.T) {
 			if tc.kid == "a" {
 				return
 			}
-			errs := recorder.get()
+			errs := recorder.wait(1)
 			if len(errs) != 1 || !errors.Is(errs[0], errBoom) || errs[0].Error() != "source 0: boom" {
 				t.Fatalf("Expected the handler to get the failed fetch. %v", errs)
 			}
@@ -536,13 +536,13 @@ func TestLastGoodKeysKept(t *testing.T) {
 func TestFirstFetchFailureRecovers(t *testing.T) {
 	src := newScriptSource()
 	src.results <- result{err: errBoom}
-	recorder := &errorRecorder{}
+	recorder := newErrorRecorder()
 	c, clk, _ := newTestClient(t, Options{
 		Sources:              []Source{src},
 		RefreshErrorHandler:  recorder.handle,
 		RefreshUnknownKIDMin: -1,
 	})
-	if errs := recorder.get(); len(errs) != 1 || !errors.Is(errs[0], errBoom) {
+	if errs := recorder.wait(1); len(errs) != 1 || !errors.Is(errs[0], errBoom) {
 		t.Fatalf("Expected New to report the failed first fetch. %v", errs)
 	}
 	if _, err := c.KeyRead(context.Background(), "a"); !errors.Is(err, jwkset.ErrKeyNotFound) {
@@ -560,7 +560,7 @@ func TestFirstFetchFailureRecovers(t *testing.T) {
 	if _, err := c.KeyRead(context.Background(), "a"); err != nil {
 		t.Fatalf("Expected the background retry to recover. %s", err)
 	}
-	if errs := recorder.get(); len(errs) != 2 {
+	if errs := recorder.wait(2); len(errs) != 2 {
 		t.Fatalf("Expected 2 reported failures, got %d.", len(errs))
 	}
 	if calls := src.calls.Load(); calls != 3 {
@@ -593,7 +593,7 @@ func TestRequireFirstFetch(t *testing.T) {
 				src.results <- r
 				sources[i] = src
 			}
-			recorder := &errorRecorder{}
+			recorder := newErrorRecorder()
 			o := Options{
 				Sources:             sources,
 				RefreshErrorHandler: recorder.handle,
@@ -805,7 +805,7 @@ func TestSkippedReported(t *testing.T) {
 	src := sourceFunc(func(context.Context) (Fetched, error) {
 		return Fetched{Keys: []jwkset.JWK{keyA}, Skipped: skipped}, nil
 	})
-	recorder := &errorRecorder{}
+	recorder := newErrorRecorder()
 	c, clk, _ := newTestClient(t, Options{Sources: []Source{Static(), src}, RefreshErrorHandler: recorder.handle})
 	expectArmed(t, clk, time.Hour)
 	expectArmed(t, clk, time.Hour)
@@ -820,7 +820,7 @@ func TestSkippedReported(t *testing.T) {
 	expectArmed(t, clk, time.Hour)
 	expectArmed(t, clk, time.Hour)
 
-	errs := recorder.get()
+	errs := recorder.wait(4)
 	if len(errs) != 4 {
 		t.Fatalf("Expected Skipped reported on each of 4 fetches, got %d.", len(errs))
 	}
@@ -854,9 +854,32 @@ func TestNoErrorHandler(t *testing.T) {
 	}
 }
 
+// TestErrorHandlerKeyRead checks that a handler can read keys: it runs after the failed fetch's callers are released,
+// so its KeyRead of an unknown key ID finds the unknown-kid refresh done rather than waiting on it.
+func TestErrorHandlerKeyRead(t *testing.T) {
+	src := newScriptSource()
+	src.results <- result{fetched: Fetched{Keys: []jwkset.JWK{newTestJWK(t, "a", "a")}}}
+	handled := make(chan error, 1)
+	var c *Client
+	c, _, _ = newTestClient(t, Options{
+		Sources: []Source{src},
+		RefreshErrorHandler: func(ctx context.Context, _ error) {
+			_, err := c.KeyRead(ctx, "unknown")
+			handled <- err
+		},
+	})
+	src.results <- result{err: errBoom}
+	if _, err := c.KeyRead(context.Background(), "b"); !errors.Is(err, jwkset.ErrKeyNotFound) || !errors.Is(err, errBoom) {
+		t.Fatalf("Expected ErrKeyNotFound and the failed fetch. %v", err)
+	}
+	if err := <-handled; !errors.Is(err, jwkset.ErrKeyNotFound) || errors.Is(err, context.Canceled) {
+		t.Fatalf("Expected the handler's KeyRead to return ErrKeyNotFound at once. %v", err)
+	}
+}
+
 func TestContextEndStopsGoroutines(t *testing.T) {
 	t.Run("Idle", func(t *testing.T) {
-		recorder := &errorRecorder{}
+		recorder := newErrorRecorder()
 		c, _, cancel := newTestClient(t, Options{
 			Sources:             []Source{Static(newTestJWK(t, "a", "a")), Static()},
 			RefreshErrorHandler: recorder.handle,
@@ -879,7 +902,7 @@ func TestContextEndStopsGoroutines(t *testing.T) {
 	t.Run("RefreshInFlight", func(t *testing.T) {
 		src := newScriptSource()
 		src.results <- result{}
-		recorder := &errorRecorder{}
+		recorder := newErrorRecorder()
 		c, _, cancel := newTestClient(t, Options{Sources: []Source{src}, RefreshErrorHandler: recorder.handle})
 		errs := make(chan error, 1)
 		go func() {
@@ -917,7 +940,7 @@ func TestContextEndStopsGoroutines(t *testing.T) {
 	t.Run("CancelledBeforeNew", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		recorder := &errorRecorder{}
+		recorder := newErrorRecorder()
 		src := newScriptSource()
 		c, err := newClient(ctx, Options{Sources: []Source{src}, RefreshErrorHandler: recorder.handle}, newFakeClock(), func() float64 { return 0.5 })
 		if err != nil {

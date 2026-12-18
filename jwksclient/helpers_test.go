@@ -158,13 +158,32 @@ func (g *gatedSource) Fetch(ctx context.Context) (Fetched, error) {
 
 type errorRecorder struct {
 	mux  sync.Mutex
+	cond *sync.Cond
 	errs []error
+}
+
+func newErrorRecorder() *errorRecorder {
+	r := &errorRecorder{}
+	r.cond = sync.NewCond(&r.mux)
+	return r
 }
 
 func (r *errorRecorder) handle(_ context.Context, err error) {
 	r.mux.Lock()
 	defer r.mux.Unlock()
 	r.errs = append(r.errs, err)
+	r.cond.Broadcast()
+}
+
+// wait returns the reported errors once there are at least n. The Client reports a fetch's error after releasing the
+// callers waiting on that fetch, so a test that has seen the fetch end waits for its report.
+func (r *errorRecorder) wait(n int) []error {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+	for len(r.errs) < n {
+		r.cond.Wait()
+	}
+	return slices.Clone(r.errs)
 }
 
 func (r *errorRecorder) get() []error {
