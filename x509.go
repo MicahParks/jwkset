@@ -122,7 +122,7 @@ func LoadX509KeyInfer(pemBlock *pem.Block) (key any, err error) {
 		return nil, ErrX509Infer
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to load key from inferred format %q: %w", key, err)
+		return nil, fmt.Errorf("failed to load key from PEM block of type %q: %w", pemBlock.Type, err)
 	}
 	return key, nil
 }

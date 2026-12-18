@@ -259,6 +259,9 @@ func keyMarshal(key any, options JWKOptions, private bool) (JWKMarshal, error) {
 		}
 		rsaPublicMarshal(&m, key)
 	case []byte:
+		if len(key) == 0 {
+			return JWKMarshal{}, fmt.Errorf("%w: symmetric key (%s) is empty", ErrInvalidKey, KtyOct)
+		}
 		if private {
 			m.KTY = KtyOct
 			m.K = base64.RawURLEncoding.EncodeToString(key)
@@ -475,6 +478,9 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 			k, err := base64urlTrailingPadding(marshal.K)
 			if err != nil {
 				return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "k": %w`, ErrKeyUnmarshalParameter, KtyOct, err)
+			}
+			if len(k) == 0 {
+				return JWK{}, fmt.Errorf(`%w: %w: %s key parameter "k" is empty`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyOct)
 			}
 			key = k
 			marshalCopy.K = marshal.K

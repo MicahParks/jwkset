@@ -113,6 +113,7 @@ func TestLoadX509KeyInfer(t *testing.T) {
 		rawPEM  string // When empty, an empty PEM block is used.
 		keyType any    // When nil, an error is expected.
 		errIs   error  // When non-nil, the returned error must match this error.
+		errHas  string // The returned error must contain this.
 	}{
 		"ECP521Public": {
 			rawPEM:  ec521Pub,
@@ -155,6 +156,7 @@ func TestLoadX509KeyInfer(t *testing.T) {
 		},
 		"MismatchedHeader": {
 			rawPEM: strings.ReplaceAll(rsa2048PKCS1Priv, "RSA PRIVATE KEY", "PRIVATE KEY"),
+			errHas: `PEM block of type "PRIVATE KEY"`,
 		},
 	}
 	for name, tc := range testCases {
@@ -170,6 +172,9 @@ func TestLoadX509KeyInfer(t *testing.T) {
 				}
 				if tc.errIs != nil && !errors.Is(err, tc.errIs) {
 					t.Fatal("Wrong error for failed X509 key type inference:", err)
+				}
+				if !strings.Contains(err.Error(), tc.errHas) {
+					t.Fatalf("Expected an error containing %q. %s", tc.errHas, err)
 				}
 				return
 			}

@@ -677,6 +677,26 @@ func TestUnmarshalOct(t *testing.T) {
 	}
 }
 
+func TestOctEmpty(t *testing.T) {
+	for name, key := range map[string][]byte{"Nil": nil, "Empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewJWKFromKey(key, JWKOptions{})
+			if !errors.Is(err, ErrInvalidKey) {
+				t.Fatalf("Should get ErrInvalidKey. %v", err)
+			}
+		})
+	}
+	private := JWKMarshalOptions{Private: true}
+	for name, k := range map[string]string{"Missing": "", "Padding": "="} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewJWKFromMarshal(JWKMarshal{KTY: KtyOct, K: k}, private, JWKValidateOptions{})
+			if !errors.Is(err, ErrKeyUnmarshalParameter) {
+				t.Fatalf("Should get ErrKeyUnmarshalParameter. %v", err)
+			}
+		})
+	}
+}
+
 func TestMarshalRSA(t *testing.T) {
 	private := makeRSA(t)
 	checkMarshal := func(marshal JWKMarshal, private bool) {
