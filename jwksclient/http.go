@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -77,6 +78,10 @@ type httpSource struct {
 func HTTP(rawURL string, o HTTPOptions) (Source, error) {
 	u, err := url.ParseRequestURI(rawURL)
 	if err != nil {
+		if strings.Contains(rawURL, "@") {
+			// The parse error quotes the URL, and RFC 3986 Section 3.2.1 says not to show a password it may hold.
+			return nil, fmt.Errorf("%w: invalid JWK Set URL, not shown since it may hold a password", jwkset.ErrOptions)
+		}
 		return nil, fmt.Errorf("%w: invalid JWK Set URL: %w", jwkset.ErrOptions, err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
@@ -127,7 +132,7 @@ func (h *httpSource) Fetch(ctx context.Context) (Fetched, error) {
 		return Fetched{}, fmt.Errorf("%w from %q: got %d, want %d", ErrHTTPStatus, h.url, response.StatusCode, h.expectedStatus)
 	}
 	var body io.Reader = response.Body
-	if h.maxBytes > 0 {
+	if h.maxBytes > 0 && h.maxBytes < math.MaxInt64 {
 		body = io.LimitReader(response.Body, h.maxBytes+1)
 	}
 	raw, err := io.ReadAll(body)
@@ -137,9 +142,7 @@ func (h *httpSource) Fetch(ctx context.Context) (Fetched, error) {
 	if h.maxBytes > 0 && int64(len(raw)) > h.maxBytes {
 		return Fetched{}, fmt.Errorf("%w: %q sent more than %d bytes", ErrResponseTooLarge, h.url, h.maxBytes)
 	}
-	var set struct {
-		Keys *[]jwkset.JWKMarshal `json:"keys"`
-	}
+	var set jwkset.JWKSMarshal
 	err = json.Unmarshal(raw, &set)
 	if err != nil {
 		return Fetched{}, fmt.Errorf("failed to decode JWK Set from %q: %w", h.url, err)
@@ -148,7 +151,7 @@ func (h *httpSource) Fetch(ctx context.Context) (Fetched, error) {
 	if set.Keys == nil {
 		return Fetched{}, fmt.Errorf("JWK Set from %q has no \"keys\" member", h.url)
 	}
-	keys, err := jwkset.JWKSMarshal{Keys: *set.Keys}.JWKSlice(h.marshalOptions, h.validateOptions)
+	keys, err := set.JWKSlice(h.marshalOptions, h.validateOptions)
 	skipped, isSkipped := errors.AsType[*jwkset.SkippedKeysError](err)
 	if err != nil && (!isSkipped || h.requireAllKeys) {
 		return Fetched{}, fmt.Errorf("invalid JWK Set from %q: %w", h.url, err)

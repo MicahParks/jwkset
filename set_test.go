@@ -3,8 +3,10 @@ package jwkset
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -94,12 +96,12 @@ func TestSetKeyAppendKeyReplaceAll(t *testing.T) {
 	set.KeyReplaceAll(given...)
 	given[0] = newSetTestJWK(t, []byte("changed"), "changed")
 	keys, _ = set.KeyReadAll(context.Background())
-	if len(keys) != 1 || keys[0].Marshal().KID != "new" {
+	if len(keys) != 1 || keys[0].MarshalPublic().KID != "new" {
 		t.Fatalf("KeyReplaceAll should hold its own copy of the given keys.")
 	}
 	keys[0] = given[0]
 	again, _ := set.KeyReadAll(context.Background())
-	if again[0].Marshal().KID != "new" {
+	if again[0].MarshalPublic().KID != "new" {
 		t.Fatalf("KeyReadAll should return a copy.")
 	}
 
@@ -159,7 +161,6 @@ func TestSetConcurrent(t *testing.T) {
 
 func newSetTestJWK(t *testing.T, key []byte, kid string) JWK {
 	options := JWKOptions{
-		Marshal:  JWKMarshalOptions{Private: true},
 		Metadata: JWKMetadataOptions{KID: kid},
 	}
 	jwk, err := NewJWKFromKey(key, options)
@@ -195,7 +196,7 @@ func TestSetNewSetCopies(t *testing.T) {
 	set := NewSet(given...)
 	given[0] = newSetTestJWK(t, []byte("changed"), "changed")
 	keys, _ := set.KeyReadAll(context.Background())
-	if keys[0].Marshal().KID != "first" {
+	if keys[0].MarshalPublic().KID != "first" {
 		t.Fatal("NewSet should hold its own copy of the given keys.")
 	}
 }
@@ -221,21 +222,19 @@ func TestSetKeyReadOrder(t *testing.T) {
 	// The keys returned are the caller's to change.
 	keys[0] = JWK{}
 	again, _ := set.KeyRead(context.Background(), "kid")
-	if again[0].Marshal().KID != "kid" {
+	if again[0].MarshalPublic().KID != "kid" {
 		t.Fatal("KeyRead should return a copy.")
 	}
 }
 
 func TestSetJSONContents(t *testing.T) {
-	private := JWKMarshalOptions{Private: true}
-	rsaKey := newJWK(t, makeRSA(t), JWKOptions{Marshal: private, Metadata: JWKMetadataOptions{KID: "rsa"}})
-	ecKey := newJWK(t, makeECDSAP256(t), JWKOptions{Marshal: private, Metadata: JWKMetadataOptions{KID: "ec"}})
+	rsaKey := newJWK(t, makeRSA(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "rsa"}})
+	ecKey := newJWK(t, makeECDSAP256(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "ec"}})
 	edPublic := newJWK(t, makeEdDSA(t).Public(), JWKOptions{Metadata: JWKMetadataOptions{KID: "ed"}})
-	edPrivateKey := newJWK(t, makeEdDSA(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "ed-private-built-public"}})
+	edPrivateKey := newJWK(t, makeEdDSA(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "ed-private"}})
 	oct := newSetTestJWK(t, []byte("secret"), "oct")
 	set := NewSet(rsaKey, ecKey, edPublic, edPrivateKey, oct)
 
-	privateMembers := []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"}
 	testCases := map[string]struct {
 		marshal func() (json.RawMessage, error)
 		kids    []string
@@ -243,12 +242,12 @@ func TestSetJSONContents(t *testing.T) {
 	}{
 		"JSONPublic": {
 			marshal: set.JSONPublic,
-			kids:    []string{"rsa", "ec", "ed", "ed-private-built-public"},
+			kids:    []string{"rsa", "ec", "ed", "ed-private"},
 		},
 		"JSONPrivate": {
 			marshal: set.JSONPrivate,
-			kids:    []string{"rsa", "ec", "ed", "ed-private-built-public", "oct"},
-			private: map[string]bool{"rsa": true, "ec": true, "ed-private-built-public": true, "oct": true},
+			kids:    []string{"rsa", "ec", "ed", "ed-private", "oct"},
+			private: map[string]bool{"rsa": true, "ec": true, "ed-private": true, "oct": true},
 		},
 	}
 	for name, tc := range testCases {
@@ -349,4 +348,57 @@ func TestSetConcurrentAll(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestSetMarshalJSON(t *testing.T) {
+	set := NewSet(
+		newJWK(t, makeECDSAP256(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "ec"}}),
+		newSetTestJWK(t, []byte("secret"), "oct"),
+	)
+	want, err := set.JSONPublic()
+	if err != nil {
+		t.Fatalf("Failed to marshal public keys. %s", err)
+	}
+	got, err := json.Marshal(set)
+	if err != nil {
+		t.Fatalf("Failed to marshal. %s", err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("json.Marshal should give the public keys, got %s.", got)
+	}
+	got, err = json.Marshal(struct {
+		JWKS *Set `json:"jwks"`
+	}{JWKS: new(Set)})
+	if err != nil || string(got) != `{"jwks":{"keys":[]}}` {
+		t.Fatalf("An empty set should have an empty keys array, got %s. %v", got, err)
+	}
+}
+
+// TestSetKeepsThumbprints checks that a certificate thumbprint read without the certificate is written back.
+func TestSetKeepsThumbprints(t *testing.T) {
+	cert := selfSignedCertificate(t, makeECDSAP256(t))
+	marshal := newJWK(t, makeECDSAP256(t), JWKOptions{X509: JWKX509Options{X5C: []*x509.Certificate{cert}}}).MarshalPublic()
+	marshal.X5C = nil
+	jwk := newJWKFromMarshal(t, marshal, JWKMarshalOptions{})
+	written, err := NewSet(jwk).MarshalWithOptions(JWKMarshalOptions{})
+	if err != nil {
+		t.Fatalf("Failed to write the JWK Set. %s", err)
+	}
+	if marshal.X5T == "" || !reflect.DeepEqual(written.Keys[0], marshal) {
+		t.Fatalf("The JWK written should be the one read, got %+v.", written.Keys[0])
+	}
+}
+
+func TestSetMarshalWithOptionsCopies(t *testing.T) {
+	set := NewSet(newJWK(t, makeECDSAP256(t), JWKOptions{Metadata: JWKMetadataOptions{KEYOPS: []KeyOp{KeyOpVerify}}}))
+	for range 2 {
+		written, err := set.MarshalWithOptions(JWKMarshalOptions{})
+		if err != nil {
+			t.Fatalf("Failed to write the JWK Set. %s", err)
+		}
+		if written.Keys[0].KEYOPS[0] != KeyOpVerify {
+			t.Fatal("Changing what MarshalWithOptions returns should not change the set.")
+		}
+		written.Keys[0].KEYOPS[0] = KeyOpSign
+	}
 }

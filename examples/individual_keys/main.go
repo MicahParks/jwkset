@@ -35,8 +35,8 @@ func main() {
 		logger.Fatalf(logFmt, "Failed to create JWK from key.", err)
 	}
 
-	// Use the marshal type to marshal the key into a raw JSON.
-	j, err := json.MarshalIndent(jwk.Marshal(), "", "  ")
+	// Marshal the JWK into raw JSON. This gives the public key, even for a JWK created from a private key.
+	j, err := json.MarshalIndent(jwk, "", "  ")
 	if err != nil {
 		logger.Fatalf(logFmt, "Failed to marshal JSON.", err)
 	}
@@ -47,5 +47,5 @@ func main() {
 	if err != nil {
 		logger.Fatalf(logFmt, "Failed to create JWK from raw JSON.", err)
 	}
-	println(jwk.Marshal().KID)
+	println(jwk.MarshalPublic().KID)
 }

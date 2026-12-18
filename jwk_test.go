@@ -13,8 +13,11 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,8 +35,8 @@ func TestNewJWKFromRawJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create JWK from raw JSON. %s", err)
 	}
-	if jwk.Marshal().KID != edID {
-		t.Fatalf("Incorrect KID. %s", jwk.Marshal().KID)
+	if jwk.MarshalPublic().KID != edID {
+		t.Fatalf("Incorrect KID. %s", jwk.MarshalPublic().KID)
 	}
 
 	_, err = NewJWKFromRawJSON([]byte("invalid"), JWKMarshalOptions{}, JWKValidateOptions{})
@@ -95,7 +98,7 @@ func TestJWK_X5T(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			block, _ := pem.Decode([]byte(ed25519Cert))
-			cert, err := LoadCertificate(block.Bytes)
+			cert, err := LoadCertificateDER(block.Bytes)
 			if err != nil {
 				t.Fatalf("Failed to load certificate. %s", err)
 			}
@@ -113,7 +116,7 @@ func TestJWK_X5T(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to create JWK from key. %s", err)
 			}
-			marshal := jwk.Marshal()
+			marshal := jwk.MarshalPublic()
 			switch tc.x5tScenario {
 			case thumbprintScenarioCorrect:
 				// Do nothing.
@@ -141,8 +144,8 @@ func TestJWK_X5T(t *testing.T) {
 				}
 				t.Fatalf("Failed to create JWK from marshal. %s", err)
 			}
-			if jwk.Marshal().KID != myKeyID {
-				t.Fatalf("Incorrect KID. %s", jwk.Marshal().KID)
+			if jwk.MarshalPublic().KID != myKeyID {
+				t.Fatalf("Incorrect KID. %s", jwk.MarshalPublic().KID)
 			}
 		})
 	}
@@ -227,7 +230,7 @@ func TestJWK_Validate_X5C(t *testing.T) {
 	ecdsaCertificate := selfSignedCertificate(t, ecdsaPrivate)
 	ed25519Certificate := selfSignedCertificate(t, ed25519Private)
 	rsaCertificate := selfSignedCertificate(t, rsaPrivate)
-	x25519Certificate, err := LoadCertificate(loadPEM(t, x25519Cert).Bytes)
+	x25519Certificate, err := LoadCertificateDER(loadPEM(t, x25519Cert).Bytes)
 	if err != nil {
 		t.Fatalf("Failed to load X25519 certificate. %s", err)
 	}
@@ -252,8 +255,7 @@ func TestJWK_Validate_X5C(t *testing.T) {
 	for name, tt := range testCases {
 		t.Run(name, func(t *testing.T) {
 			options := JWKOptions{
-				Marshal: JWKMarshalOptions{Private: true},
-				X509:    JWKX509Options{X5C: []*x509.Certificate{tt.cert}},
+				X509: JWKX509Options{X5C: []*x509.Certificate{tt.cert}},
 			}
 			jwk, err := NewJWKFromKey(tt.key, options)
 			if tt.mismatch {
@@ -267,7 +269,7 @@ func TestJWK_Validate_X5C(t *testing.T) {
 			}
 
 			// The marshaled JWK has the certificate in "x5c" and should be read back.
-			_, err = NewJWKFromMarshal(jwk.Marshal(), JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+			_, err = NewJWKFromMarshal(jwk.MarshalPrivate(), JWKMarshalOptions{Private: true}, JWKValidateOptions{})
 			if err != nil {
 				t.Fatalf("Failed to read JWK with a matching certificate. %s", err)
 			}
@@ -300,7 +302,6 @@ func TestJWK_Ed25519ALG(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			options := JWKOptions{
-				Marshal:  JWKMarshalOptions{Private: true},
 				Metadata: JWKMetadataOptions{ALG: tc.alg},
 			}
 			var jwk JWK
@@ -320,10 +321,10 @@ func TestJWK_Ed25519ALG(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to create JWK. %s", err)
 			}
-			if jwk.Marshal().ALG != tc.want {
-				t.Fatalf("Expected ALG %q, got %q.", tc.want, jwk.Marshal().ALG)
+			if jwk.MarshalPublic().ALG != tc.want {
+				t.Fatalf("Expected ALG %q, got %q.", tc.want, jwk.MarshalPublic().ALG)
 			}
-			raw, err := json.Marshal(jwk.Marshal())
+			raw, err := json.Marshal(jwk.MarshalPrivate())
 			if err != nil {
 				t.Fatalf("Failed to marshal JWK. %s", err)
 			}
@@ -331,8 +332,8 @@ func TestJWK_Ed25519ALG(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to read JWK. %s", err)
 			}
-			if parsed.Marshal().ALG != tc.want {
-				t.Fatalf("Expected ALG %q after reading, got %q.", tc.want, parsed.Marshal().ALG)
+			if parsed.MarshalPublic().ALG != tc.want {
+				t.Fatalf("Expected ALG %q after reading, got %q.", tc.want, parsed.MarshalPublic().ALG)
 			}
 		})
 	}
@@ -461,7 +462,7 @@ func TestJWK_Validate_Padding(t *testing.T) {
 
 func TestJWK_Validate_Padding_X5T(t *testing.T) {
 	block, _ := pem.Decode([]byte(ed25519Cert))
-	cert, err := LoadCertificate(block.Bytes)
+	cert, err := LoadCertificateDER(block.Bytes)
 	if err != nil {
 		t.Fatalf("Failed to load certificate. %s", err)
 	}
@@ -474,7 +475,7 @@ func TestJWK_Validate_Padding_X5T(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create JWK from key. %s", err)
 	}
-	marshal := jwk.Marshal()
+	marshal := jwk.MarshalPublic()
 	marshal.X5T += "="
 	marshal.X5TS256 += "="
 	jwk, err = NewJWKFromMarshal(marshal, JWKMarshalOptions{}, JWKValidateOptions{})
@@ -835,14 +836,14 @@ func testJSON(t *testing.T, jwks *Set) {
 	if err != nil {
 		t.Fatalf("Failed to generate ECDH X25519 key. %s", err)
 	}
-	writeKey(t, jwks, x25519Priv, x25519ID, true)
+	writeKey(t, jwks, x25519Priv, x25519ID)
 
 	block, _ := pem.Decode([]byte(ecPrivateKey))
 	eKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		t.Fatalf("Failed to parse EC private key. %s", err)
 	}
-	writeKey(t, jwks, eKey, eID, true)
+	writeKey(t, jwks, eKey, eID)
 
 	edPriv, err := base64.RawURLEncoding.DecodeString(edPrivateKey)
 	if err != nil {
@@ -853,17 +854,17 @@ func testJSON(t *testing.T, jwks *Set) {
 		t.Fatalf("Failed to decode EdDSA public key. %s", err)
 	}
 	ed := ed25519.PrivateKey(append(edPriv, edPub...))
-	writeKey(t, jwks, ed, edID, true)
+	writeKey(t, jwks, ed, edID)
 
 	block, _ = pem.Decode([]byte(rsaPrivateKey))
 	rKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		t.Fatalf("Failed to parse RSA private key. %s", err)
 	}
-	writeKey(t, jwks, rKey, rID, true)
+	writeKey(t, jwks, rKey, rID)
 
 	hKey := []byte(hmacSecret)
-	writeKey(t, jwks, hKey, hID, true)
+	writeKey(t, jwks, hKey, hID)
 
 	jsonRepresentation, err := jwks.JSONPublic()
 	if err != nil {
@@ -967,15 +968,11 @@ func compareJSON(t *testing.T, actual json.RawMessage, private bool) {
 	}
 }
 
-func writeKey(t *testing.T, jwks *Set, key any, keyID string, private bool) {
-	marshal := JWKMarshalOptions{
-		Private: private,
-	}
+func writeKey(t *testing.T, jwks *Set, key any, keyID string) {
 	metadata := JWKMetadataOptions{
 		KID: keyID,
 	}
 	options := JWKOptions{
-		Marshal:  marshal,
 		Metadata: metadata,
 	}
 	jwk, err := NewJWKFromKey(key, options)
@@ -1129,17 +1126,17 @@ func TestJWK_Validate_UseKeyOps(t *testing.T) {
 
 			// Reading a JWK.
 			marshal := JWKMarshal{KTY: KtyEC, CRV: CrvP256, KID: name, KEYOPS: tc.keyOps, USE: tc.use}
-			public := newJWK(t, &key.PublicKey, JWKOptions{}).Marshal()
+			public := newJWK(t, &key.PublicKey, JWKOptions{}).MarshalPublic()
 			marshal.X, marshal.Y = public.X, public.Y
 			_, err = NewJWKFromMarshal(marshal, JWKMarshalOptions{}, tc.validate)
 			check(err)
 
 			if !tc.err {
-				read, err := NewJWKFromMarshal(jwk.Marshal(), JWKMarshalOptions{}, tc.validate)
+				read, err := NewJWKFromMarshal(jwk.MarshalPrivate(), JWKMarshalOptions{}, tc.validate)
 				if err != nil {
 					t.Fatalf("Failed to read the JWK built. %s", err)
 				}
-				if read.Marshal().USE != tc.use || !slices.Equal(read.Marshal().KEYOPS, tc.keyOps) {
+				if read.MarshalPublic().USE != tc.use || !slices.Equal(read.MarshalPublic().KEYOPS, tc.keyOps) {
 					t.Fatal("Reading the JWK should keep use and key_ops.")
 				}
 			}
@@ -1164,7 +1161,7 @@ func TestJWK_Copies(t *testing.T) {
 	// Changing the options after building the JWK does not change it.
 	keyOps[0] = KeyOpEncrypt
 	x5c[0] = nil
-	if jwk.Marshal().KEYOPS[0] != KeyOpSign || jwk.X509().X5C[0] != cert {
+	if jwk.MarshalPublic().KEYOPS[0] != KeyOpSign || jwk.X509().X5C[0] != cert {
 		t.Fatal("Changing the options given should not change the JWK.")
 	}
 	err = jwk.Validate()
@@ -1172,33 +1169,35 @@ func TestJWK_Copies(t *testing.T) {
 		t.Fatalf("The JWK should still be valid after its options change. %s", err)
 	}
 
-	// Changing what Marshal and X509 return does not change the JWK.
-	m := jwk.Marshal()
-	m.KEYOPS[1] = KeyOpDecrypt
-	m.X5C[0] = "changed"
+	// Changing what MarshalPublic, MarshalPrivate, and X509 return does not change the JWK.
+	for _, m := range []JWKMarshal{jwk.MarshalPublic(), jwk.MarshalPrivate()} {
+		m.KEYOPS[1] = KeyOpDecrypt
+		m.X5C[0] = "changed"
+	}
 	x := jwk.X509()
 	x.X5C[0] = nil
-	if jwk.Marshal().KEYOPS[1] != KeyOpVerify || jwk.Marshal().X5C[0] == "changed" || jwk.X509().X5C[0] != cert {
-		t.Fatal("Changing what Marshal or X509 returns should not change the JWK.")
+	for _, m := range []JWKMarshal{jwk.MarshalPublic(), jwk.MarshalPrivate()} {
+		if m.KEYOPS[1] != KeyOpVerify || m.X5C[0] == "changed" || jwk.X509().X5C[0] != cert {
+			t.Fatal("Changing what MarshalPublic, MarshalPrivate, or X509 returns should not change the JWK.")
+		}
 	}
 	err = jwk.Validate()
 	if err != nil {
 		t.Fatalf("The JWK should still be valid. %s", err)
 	}
 
-	rsaJWK := newJWK(t, makeRSA(t), JWKOptions{Marshal: JWKMarshalOptions{Private: true}})
-	m = rsaJWK.Marshal()
-	m.OTH[0].R = "changed"
-	if rsaJWK.Marshal().OTH[0].R == "changed" {
-		t.Fatal(`Changing the "oth" Marshal returns should not change the JWK.`)
+	rsaJWK := newJWK(t, makeRSA(t), JWKOptions{})
+	rsaJWK.MarshalPrivate().OTH[0].R = "changed"
+	if rsaJWK.MarshalPrivate().OTH[0].R == "changed" {
+		t.Fatal(`Changing the "oth" MarshalPrivate returns should not change the JWK.`)
 	}
 }
 
 // TestSkippedKeyReasons checks that every skipped key's error wraps one of the sentinels SkippedKeyError documents, so
 // a caller can sort skips by reason.
 func TestSkippedKeyReasons(t *testing.T) {
-	good := newJWK(t, makeECDSAP256(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "good"}}).Marshal()
-	octJWK := newJWK(t, []byte("secret"), JWKOptions{Marshal: JWKMarshalOptions{Private: true}}).Marshal()
+	good := newJWK(t, makeECDSAP256(t), JWKOptions{Metadata: JWKMetadataOptions{KID: "good"}}).MarshalPublic()
+	octJWK := newJWK(t, []byte("secret"), JWKOptions{}).MarshalPrivate()
 	bad := map[string]func(m *JWKMarshal){
 		"AlgMismatch":  func(m *JWKMarshal) { m.ALG = AlgRS256 },
 		"BadBase64X":   func(m *JWKMarshal) { m.X = invalidB64URL },
@@ -1229,9 +1228,9 @@ func TestSkippedKeyReasons(t *testing.T) {
 		names = append(names, name)
 	}
 	keys, err := jwks.JWKSlice(JWKMarshalOptions{}, JWKValidateOptions{})
-	if len(keys) != 1 || keys[0].Marshal().KID != "good" {
+	if len(keys) != 1 || keys[0].MarshalPublic().KID != "good" {
 		for _, k := range keys {
-			t.Logf("Loaded %q.", k.Marshal().KID)
+			t.Logf("Loaded %q.", k.MarshalPublic().KID)
 		}
 		t.Fatalf("Only the good key should load, got %d keys.", len(keys))
 	}
@@ -1266,52 +1265,45 @@ func TestSkippedKeyReasons(t *testing.T) {
 // TestJWK_Validate_Tampered changes one member of a valid JWK at a time, as a JWK built by hand inside this package
 // could, and checks that Validate notices.
 func TestJWK_Validate_Tampered(t *testing.T) {
-	private := JWKOptions{Marshal: JWKMarshalOptions{Private: true}}
 	cert := selfSignedCertificate(t, makeECDSAP256(t))
 	jwks := map[string]JWK{
-		"EC":     newJWK(t, makeECDSAP256(t), private),
+		"EC":     newJWK(t, makeECDSAP256(t), JWKOptions{}),
 		"ECX5C":  newJWK(t, makeECDSAP256(t), JWKOptions{X509: JWKX509Options{X5C: []*x509.Certificate{cert}}}),
-		"Ed":     newJWK(t, makeEdDSA(t), private),
+		"Ed":     newJWK(t, makeEdDSA(t), JWKOptions{}),
 		"Oct":    newSetTestJWK(t, []byte("secret"), "oct"),
-		"RSA":    newJWK(t, makeRSA(t), private),
-		"X5U":    newJWK(t, makeEdDSA(t), JWKOptions{X509: JWKX509Options{X5U: "https://example.com/cert"}}),
-		"X25519": newJWK(t, makeECDHX25519Private(t), private),
+		"RSA":    newJWK(t, makeRSA(t), JWKOptions{}),
+		"X25519": newJWK(t, makeECDHX25519Private(t), JWKOptions{}),
 	}
 	other := base64.RawURLEncoding.EncodeToString([]byte{1, 2, 3})
 	testCases := map[string]struct {
 		jwk    string
-		tamper func(j *JWK)
+		tamper func(m *JWKMarshal)
 	}{
-		"ECCrv":      {jwk: "EC", tamper: func(j *JWK) { j.marshal.CRV = CrvP384 }},
-		"ECD":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.D = other }},
-		"ECX":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.X = other }},
-		"ECY":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.Y = other }},
-		"EdD":        {jwk: "Ed", tamper: func(j *JWK) { j.marshal.D = other }},
-		"EdX":        {jwk: "Ed", tamper: func(j *JWK) { j.marshal.X = other }},
-		"Kty":        {jwk: "EC", tamper: func(j *JWK) { j.marshal.KTY = KtyRSA }},
-		"KtyUnknown": {jwk: "EC", tamper: func(j *JWK) { j.marshal.KTY = "custom" }},
-		"MetaALG":    {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.ALG = AlgES256 }},
-		"MetaKID":    {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.KID = "other" }},
-		"MetaKeyOps": {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.KEYOPS = []KeyOp{KeyOpSign} }},
-		"MetaUse":    {jwk: "EC", tamper: func(j *JWK) { j.options.Metadata.USE = UseSig }},
-		"OctK":       {jwk: "Oct", tamper: func(j *JWK) { j.marshal.K = other }},
-		"RSAD":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.D = other }},
-		"RSADP":      {jwk: "RSA", tamper: func(j *JWK) { j.marshal.DP = other }},
-		"RSADQ":      {jwk: "RSA", tamper: func(j *JWK) { j.marshal.DQ = other }},
-		"RSAE":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.E = other }},
-		"RSAN":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.N = other }},
-		"RSAOthD":    {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = slices.Clone(j.marshal.OTH); j.marshal.OTH[0].D = other }},
-		"RSAOthLen":  {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = j.marshal.OTH[:1] }},
-		"RSAOthR":    {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = slices.Clone(j.marshal.OTH); j.marshal.OTH[1].R = other }},
-		"RSAOthT":    {jwk: "RSA", tamper: func(j *JWK) { j.marshal.OTH = slices.Clone(j.marshal.OTH); j.marshal.OTH[2].T = other }},
-		"RSAP":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.P = other }},
-		"RSAQ":       {jwk: "RSA", tamper: func(j *JWK) { j.marshal.Q = other }},
-		"RSAQI":      {jwk: "RSA", tamper: func(j *JWK) { j.marshal.QI = other }},
-		"X25519D":    {jwk: "X25519", tamper: func(j *JWK) { j.marshal.D = other }},
-		"X25519X":    {jwk: "X25519", tamper: func(j *JWK) { j.marshal.X = other }},
-		"X5T":        {jwk: "ECX5C", tamper: func(j *JWK) { j.marshal.X5T = other }},
-		"X5TS256":    {jwk: "ECX5C", tamper: func(j *JWK) { j.marshal.X5TS256 = other }},
-		"X5U":        {jwk: "X5U", tamper: func(j *JWK) { j.marshal.X5U = "https://example.com/other" }},
+		"ECCrv":      {jwk: "EC", tamper: func(m *JWKMarshal) { m.CRV = CrvP384 }},
+		"ECD":        {jwk: "EC", tamper: func(m *JWKMarshal) { m.D = other }},
+		"ECX":        {jwk: "EC", tamper: func(m *JWKMarshal) { m.X = other }},
+		"ECY":        {jwk: "EC", tamper: func(m *JWKMarshal) { m.Y = other }},
+		"EdD":        {jwk: "Ed", tamper: func(m *JWKMarshal) { m.D = other }},
+		"EdX":        {jwk: "Ed", tamper: func(m *JWKMarshal) { m.X = other }},
+		"Kty":        {jwk: "EC", tamper: func(m *JWKMarshal) { m.KTY = KtyRSA }},
+		"KtyUnknown": {jwk: "EC", tamper: func(m *JWKMarshal) { m.KTY = "custom" }},
+		"OctK":       {jwk: "Oct", tamper: func(m *JWKMarshal) { m.K = other }},
+		"RSAD":       {jwk: "RSA", tamper: func(m *JWKMarshal) { m.D = other }},
+		"RSADP":      {jwk: "RSA", tamper: func(m *JWKMarshal) { m.DP = other }},
+		"RSADQ":      {jwk: "RSA", tamper: func(m *JWKMarshal) { m.DQ = other }},
+		"RSAE":       {jwk: "RSA", tamper: func(m *JWKMarshal) { m.E = other }},
+		"RSAN":       {jwk: "RSA", tamper: func(m *JWKMarshal) { m.N = other }},
+		"RSAOthD":    {jwk: "RSA", tamper: func(m *JWKMarshal) { m.OTH[0].D = other }},
+		"RSAOthLen":  {jwk: "RSA", tamper: func(m *JWKMarshal) { m.OTH = m.OTH[:1] }},
+		"RSAOthR":    {jwk: "RSA", tamper: func(m *JWKMarshal) { m.OTH[1].R = other }},
+		"RSAOthT":    {jwk: "RSA", tamper: func(m *JWKMarshal) { m.OTH[2].T = other }},
+		"RSAP":       {jwk: "RSA", tamper: func(m *JWKMarshal) { m.P = other }},
+		"RSAQ":       {jwk: "RSA", tamper: func(m *JWKMarshal) { m.Q = other }},
+		"RSAQI":      {jwk: "RSA", tamper: func(m *JWKMarshal) { m.QI = other }},
+		"X25519D":    {jwk: "X25519", tamper: func(m *JWKMarshal) { m.D = other }},
+		"X25519X":    {jwk: "X25519", tamper: func(m *JWKMarshal) { m.X = other }},
+		"X5T":        {jwk: "ECX5C", tamper: func(m *JWKMarshal) { m.X5T = other }},
+		"X5TS256":    {jwk: "ECX5C", tamper: func(m *JWKMarshal) { m.X5TS256 = other }},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -1319,7 +1311,9 @@ func TestJWK_Validate_Tampered(t *testing.T) {
 			if err := j.Validate(); err != nil {
 				t.Fatalf("The JWK should be valid before it is changed. %s", err)
 			}
-			tc.tamper(&j)
+			m := j.MarshalPrivate()
+			tc.tamper(&m)
+			j = newJWKMembers(j.key, m, j.options)
 			err := j.Validate()
 			if !errors.Is(err, ErrJWKValidation) {
 				t.Fatalf("Should get ErrJWKValidation. %v", err)
@@ -1391,4 +1385,115 @@ func TestNewJWKFromX5CInvalid(t *testing.T) {
 	if !errors.Is(err, ErrJWKValidation) {
 		t.Fatalf("Should get ErrJWKValidation for invalid metadata. %v", err)
 	}
+}
+
+var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"}
+
+func TestJWK_MarshalPublicPrivate(t *testing.T) {
+	testCases := map[string]struct {
+		key     any
+		private []string
+	}{
+		"EC":            {key: makeECDSAP256(t), private: []string{"d"}},
+		"ECPublic":      {key: makeECDSAP256(t).Public()},
+		"ECDH":          {key: makeECDHX25519Private(t), private: []string{"d"}},
+		"Ed25519":       {key: makeEdDSA(t), private: []string{"d"}},
+		"Ed25519Public": {key: makeEdDSA(t).Public()},
+		"Oct":           {key: []byte("secret"), private: []string{"k"}},
+		"RSA":           {key: makeRSA(t), private: []string{"d", "p", "q", "dp", "dq", "qi", "oth"}},
+		"RSAPublic":     {key: makeRSA(t).Public()},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			built := newJWK(t, tc.key, JWKOptions{Metadata: JWKMetadataOptions{KID: name}})
+			read := newJWKFromMarshal(t, built.MarshalPrivate(), JWKMarshalOptions{Private: true})
+			for from, jwk := range map[string]JWK{"built": built, "read": read} {
+				for private, marshal := range map[bool]JWKMarshal{false: jwk.MarshalPublic(), true: jwk.MarshalPrivate()} {
+					members := marshalMembers(t, marshal)
+					if members["kid"] != name || members["kty"] == nil {
+						t.Fatalf("The JWK %s should keep its kid and kty. %v", from, members)
+					}
+					for _, member := range privateMembers {
+						_, got := members[member]
+						want := private && slices.Contains(tc.private, member)
+						if got != want {
+							t.Fatalf("The JWK %s should have %q: %t, with private %t.", from, member, want, private)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestJWK_MarshalJSON(t *testing.T) {
+	for name, key := range map[string]any{
+		"EC":      makeECDSAP256(t),
+		"ECDH":    makeECDHX25519Private(t),
+		"Ed25519": makeEdDSA(t),
+		"RSA":     makeRSA(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			jwk := newJWK(t, key, JWKOptions{Metadata: JWKMetadataOptions{KID: name}})
+			raw, err := json.Marshal(jwk)
+			if err != nil {
+				t.Fatalf("Failed to marshal the JWK. %s", err)
+			}
+			members := make(map[string]any)
+			err = json.Unmarshal(raw, &members)
+			if err != nil {
+				t.Fatalf("Failed to unmarshal the JWK. %s", err)
+			}
+			for _, member := range privateMembers {
+				if _, ok := members[member]; ok {
+					t.Fatalf("The JSON should not have the private member %q.", member)
+				}
+			}
+			read, err := NewJWKFromRawJSON(raw, JWKMarshalOptions{Private: true}, JWKValidateOptions{StrictPadding: true})
+			if err != nil {
+				t.Fatalf("Failed to read the JSON back. %s", err)
+			}
+			if !reflect.DeepEqual(read.MarshalPrivate(), jwk.MarshalPublic()) {
+				t.Fatalf("The JSON should be the public key, got %s.", raw)
+			}
+			set, err := NewSet(jwk).JSONPublic()
+			if err != nil {
+				t.Fatalf("Failed to marshal the JWK Set. %s", err)
+			}
+			if string(set) != `{"keys":[`+string(raw)+`]}` {
+				t.Fatalf("The JWK should marshal the same alone and in a set, got %s and %s.", raw, set)
+			}
+		})
+	}
+
+	_, err := json.Marshal(newJWK(t, []byte("secret"), JWKOptions{}))
+	if !errors.Is(err, ErrOptions) {
+		t.Fatalf("A symmetric key has no public form, so marshaling one should fail with ErrOptions. %v", err)
+	}
+	_, err = json.Marshal(JWK{})
+	if !errors.Is(err, ErrUnsupportedKey) {
+		t.Fatalf("Marshaling a zero JWK should fail with ErrUnsupportedKey. %v", err)
+	}
+}
+
+func TestJWK_FormatOmitsPrivate(t *testing.T) {
+	for name, key := range map[string]any{"EC": makeECDSAP256(t), "RSA": makeRSA(t)} {
+		jwk := newJWK(t, key, JWKOptions{})
+		if strings.Contains(fmt.Sprintf("%+v", jwk), jwk.MarshalPrivate().D) {
+			t.Fatalf(`%s: Formatting a JWK should not print its "d".`, name)
+		}
+	}
+}
+
+func marshalMembers(t *testing.T, marshal JWKMarshal) map[string]any {
+	raw, err := json.Marshal(marshal)
+	if err != nil {
+		t.Fatalf("Failed to marshal. %s", err)
+	}
+	members := make(map[string]any)
+	err = json.Unmarshal(raw, &members)
+	if err != nil {
+		t.Fatalf("Failed to unmarshal. %s", err)
+	}
+	return members
 }

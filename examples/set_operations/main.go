@@ -130,14 +130,10 @@ func main() {
 }
 
 func newKeyDefaultOptions(key any, keyID string) (jwkset.JWK, error) {
-	marshal := jwkset.JWKMarshalOptions{
-		Private: true,
-	}
 	metadata := jwkset.JWKMetadataOptions{
 		KID: keyID,
 	}
 	options := jwkset.JWKOptions{
-		Marshal:  marshal,
 		Metadata: metadata,
 	}
 	return jwkset.NewJWKFromKey(key, options)

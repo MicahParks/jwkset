@@ -3,7 +3,6 @@ package jwkset
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -22,7 +21,7 @@ type KeyReader interface {
 var _ KeyReader = (*Set)(nil)
 
 // Set is a JWK Set held in memory. It is safe for concurrent use, and its zero value is an empty set. Key IDs may
-// repeat, as RFC 7517 Section 4.5 allows.
+// repeat, as RFC 7517 Section 4.5 allows. Marshaling one with encoding/json gives its public keys.
 type Set struct {
 	keys []JWK
 	mux  sync.RWMutex
@@ -82,6 +81,11 @@ func (s *Set) KeyReplaceAll(keys ...JWK) {
 	s.keys = slices.Clone(keys)
 }
 
+// MarshalJSON returns the JSON of the set's public keys, the same as JSONPublic.
+func (s *Set) MarshalJSON() ([]byte, error) {
+	return s.JSONPublic()
+}
+
 // JSONPublic returns the JSON representation of the set's public keys. Symmetric keys are left out.
 func (s *Set) JSONPublic() (json.RawMessage, error) {
 	return s.JSONWithOptions(JWKMarshalOptions{})
@@ -92,8 +96,7 @@ func (s *Set) JSONPrivate() (json.RawMessage, error) {
 	return s.JSONWithOptions(JWKMarshalOptions{Private: true})
 }
 
-// JSONWithOptions returns the JSON representation of the set with the given options, which override the options each
-// key was created with.
+// JSONWithOptions returns the JSON representation of the set with the given options.
 func (s *Set) JSONWithOptions(marshalOptions JWKMarshalOptions) (json.RawMessage, error) {
 	jwks, err := s.MarshalWithOptions(marshalOptions)
 	if err != nil {
@@ -102,20 +105,17 @@ func (s *Set) JSONWithOptions(marshalOptions JWKMarshalOptions) (json.RawMessage
 	return json.Marshal(jwks)
 }
 
-// MarshalWithOptions returns the set as a type that can be marshaled into JSON, with the given options, which override
-// the options each key was created with. A key the options leave out, such as a symmetric key without
-// JWKMarshalOptions.Private, is skipped.
+// MarshalWithOptions returns the set as a type that can be marshaled into JSON, with the given options. Symmetric keys are
+// left out without JWKMarshalOptions.Private.
 func (s *Set) MarshalWithOptions(marshalOptions JWKMarshalOptions) (JWKSMarshal, error) {
 	keys := s.snapshot()
 	jwks := JWKSMarshal{Keys: make([]JWKMarshal, 0, len(keys))}
 	for _, key := range keys {
-		options := key.options
-		options.Marshal = marshalOptions
-		marshal, err := keyMarshal(key.key, options)
+		if _, oct := key.key.([]byte); oct && !marshalOptions.Private {
+			continue
+		}
+		marshal, err := key.write(marshalOptions.Private)
 		if err != nil {
-			if errors.Is(err, ErrOptions) {
-				continue
-			}
 			return JWKSMarshal{}, fmt.Errorf("failed to marshal key with kid %q: %w", key.marshal.KID, err)
 		}
 		jwks.Keys = append(jwks.Keys, marshal)

@@ -10,7 +10,7 @@ func mldsaALG(_ any) (Alg, bool) {
 	return "", false
 }
 
-func akpMarshal(_ *JWKMarshal, _ any, _ JWKMarshalOptions) (bool, error) {
+func akpMarshal(_ *JWKMarshal, _ any, _ bool) (bool, error) {
 	return false, nil
 }
 

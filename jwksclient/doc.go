@@ -8,9 +8,9 @@
 // HTTP, the Cache-Control max-age), else after Options.RefreshInterval, and with backoff after a failure.
 //
 // Client implements jwkset.KeyReader, so it stands wherever a jwkset.Set does. KeyRead looks in every source's cache, in
-// the order of Options.Sources. When no cache has the key ID, it refreshes every source and looks again, as OpenID
-// Connect Core 1.0 Section 10.1.1 describes: a verifier that sees an unfamiliar kid re-fetches the JWK Set, since the
-// signer may have rotated its keys. That unknown-kid refresh starts at most once per Options.RefreshUnknownKIDMin.
+// the order of Options.Sources. When no cache has the key ID, it refreshes every source and looks again as each one's
+// fetch ends, as OpenID Connect Core 1.0 Section 10.1.1 describes: a verifier that sees an unfamiliar kid re-fetches the
+// JWK Set, since the signer may have rotated its keys. That unknown-kid refresh starts at most once per Options.RefreshUnknownKIDMin.
 // Callers that miss at the same time share it, and a caller that misses within the interval gets an error wrapping
 // jwkset.ErrKeyNotFound at once rather than waiting.
 //

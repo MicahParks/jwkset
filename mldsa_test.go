@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -31,13 +32,12 @@ func TestMLDSA_RFC9964(t *testing.T) {
 				t.Fatalf("Failed to create ML-DSA key. %s", err)
 			}
 			jwk, err := NewJWKFromKey(private, JWKOptions{
-				Marshal:  JWKMarshalOptions{Private: true},
 				Metadata: JWKMetadataOptions{KID: tc.kid},
 			})
 			if err != nil {
 				t.Fatalf("Failed to create JWK. %s", err)
 			}
-			m := jwk.Marshal()
+			m := jwk.MarshalPrivate()
 			if m.KTY != KtyAKP || m.ALG != tc.alg {
 				t.Fatalf("Expected kty %q and alg %q, got %q and %q.", KtyAKP, tc.alg, m.KTY, m.ALG)
 			}
@@ -50,6 +50,14 @@ func TestMLDSA_RFC9964(t *testing.T) {
 			}
 			if thumbprint != tc.kid {
 				t.Fatalf("Expected thumbprint %q, got %q.", tc.kid, thumbprint)
+			}
+
+			public, err := json.Marshal(jwk)
+			if err != nil {
+				t.Fatalf("Failed to marshal JWK. %s", err)
+			}
+			if jwk.MarshalPublic().PRIV != "" || strings.Contains(string(public), `"priv"`) {
+				t.Fatal("The public JWK should not have a private key.")
 			}
 
 			raw, err := json.Marshal(m)
@@ -72,15 +80,15 @@ func TestMLDSA_RFC9964(t *testing.T) {
 			if !ok || !parsedPublic.Equal(private.PublicKey()) {
 				t.Fatalf("The read public key does not match. Got %T.", parsed.Key())
 			}
-			if parsed.Marshal().PRIV != "" {
+			if parsed.MarshalPrivate().PRIV != "" {
 				t.Fatalf("A public JWK should not have a private key.")
 			}
 
-			public, err := NewJWKFromKey(private.PublicKey(), JWKOptions{Marshal: JWKMarshalOptions{Private: true}})
+			publicJWK, err := NewJWKFromKey(private.PublicKey(), JWKOptions{})
 			if err != nil {
 				t.Fatalf("Failed to create JWK from public key. %s", err)
 			}
-			if public.Marshal().PUB != m.PUB || public.Marshal().PRIV != "" {
+			if publicJWK.MarshalPublic().PUB != m.PUB || publicJWK.MarshalPrivate().PRIV != "" {
 				t.Fatalf("The public JWK does not match the private JWK's public key.")
 			}
 		})
@@ -116,8 +124,8 @@ func TestMLDSA_NewJWKFromKey(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to create JWK. %s", err)
 			}
-			if jwk.Marshal().ALG != AlgMLDSA44 {
-				t.Fatalf("Expected ALG %q, got %q.", AlgMLDSA44, jwk.Marshal().ALG)
+			if jwk.MarshalPublic().ALG != AlgMLDSA44 {
+				t.Fatalf("Expected ALG %q, got %q.", AlgMLDSA44, jwk.MarshalPublic().ALG)
 			}
 		})
 	}
@@ -126,7 +134,7 @@ func TestMLDSA_NewJWKFromKey(t *testing.T) {
 func TestMLDSA_Unmarshal(t *testing.T) {
 	private := makeMLDSA44(t)
 	other := makeMLDSA44(t)
-	valid, err := keyMarshal(private, JWKOptions{Marshal: JWKMarshalOptions{Private: true}})
+	valid, err := keyMarshal(private, JWKOptions{}, true)
 	if err != nil {
 		t.Fatalf("Failed to marshal key. %s", err)
 	}
@@ -173,25 +181,27 @@ func TestMLDSA_Unmarshal(t *testing.T) {
 func TestMLDSA_Validate(t *testing.T) {
 	private := makeMLDSA44(t)
 	other := makeMLDSA44(t)
-	otherMarshal, err := keyMarshal(other, JWKOptions{Marshal: JWKMarshalOptions{Private: true}})
+	otherMarshal, err := keyMarshal(other, JWKOptions{}, true)
 	if err != nil {
 		t.Fatalf("Failed to marshal key. %s", err)
 	}
 
 	testCases := map[string]struct {
-		edit func(j *JWK)
+		edit func(m *JWKMarshal)
 	}{
-		"ALG":  {edit: func(j *JWK) { j.marshal.ALG = AlgMLDSA65; j.options.Metadata.ALG = AlgMLDSA65 }},
-		"PUB":  {edit: func(j *JWK) { j.marshal.PUB = otherMarshal.PUB }},
-		"PRIV": {edit: func(j *JWK) { j.marshal.PRIV = otherMarshal.PRIV }},
+		"ALG":  {edit: func(m *JWKMarshal) { m.ALG = AlgMLDSA65 }},
+		"PUB":  {edit: func(m *JWKMarshal) { m.PUB = otherMarshal.PUB }},
+		"PRIV": {edit: func(m *JWKMarshal) { m.PRIV = otherMarshal.PRIV }},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			jwk, err := NewJWKFromKey(private, JWKOptions{Marshal: JWKMarshalOptions{Private: true}})
+			jwk, err := NewJWKFromKey(private, JWKOptions{})
 			if err != nil {
 				t.Fatalf("Failed to create JWK. %s", err)
 			}
-			tc.edit(&jwk)
+			m := jwk.MarshalPrivate()
+			tc.edit(&m)
+			jwk = newJWKMembers(jwk.key, m, jwk.options)
 			if !errors.Is(jwk.Validate(), ErrJWKValidation) {
 				t.Fatalf("Expected ErrJWKValidation.")
 			}
@@ -240,7 +250,6 @@ func TestMLDSA_X509(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			options := JWKOptions{
-				Marshal:  JWKMarshalOptions{Private: true},
 				Metadata: JWKMetadataOptions{ALG: tc.alg},
 				X509:     JWKX509Options{X5C: []*x509.Certificate{certificate}},
 			}
@@ -260,10 +269,10 @@ func TestMLDSA_X509(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to create JWK. %s", err)
 			}
-			if jwk.Marshal().ALG != AlgMLDSA44 {
-				t.Fatalf("Expected ALG %q, got %q.", AlgMLDSA44, jwk.Marshal().ALG)
+			if jwk.MarshalPublic().ALG != AlgMLDSA44 {
+				t.Fatalf("Expected ALG %q, got %q.", AlgMLDSA44, jwk.MarshalPublic().ALG)
 			}
-			_, err = NewJWKFromMarshal(jwk.Marshal(), JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+			_, err = NewJWKFromMarshal(jwk.MarshalPrivate(), JWKMarshalOptions{Private: true}, JWKValidateOptions{})
 			if err != nil {
 				t.Fatalf("Failed to read JWK with its certificate. %s", err)
 			}

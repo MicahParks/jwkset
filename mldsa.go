@@ -59,7 +59,7 @@ func mldsaALG(key any) (Alg, bool) {
 
 // akpMarshal sets the AKP parameters of an ML-DSA key and reports whether key is one.
 // https://www.rfc-editor.org/rfc/rfc9964#section-3
-func akpMarshal(m *JWKMarshal, key any, options JWKMarshalOptions) (bool, error) {
+func akpMarshal(m *JWKMarshal, key any, private bool) (bool, error) {
 	alg, ok := mldsaALG(key)
 	if !ok {
 		return false, nil
@@ -71,7 +71,7 @@ func akpMarshal(m *JWKMarshal, key any, options JWKMarshalOptions) (bool, error)
 	m.KTY = KtyAKP
 	m.ALG = alg
 	m.PUB = base64.RawURLEncoding.EncodeToString(pub.Bytes())
-	if priv, ok := key.(*mldsa.PrivateKey); ok && options.Private {
+	if priv, ok := key.(*mldsa.PrivateKey); ok && private {
 		m.PRIV = base64.RawURLEncoding.EncodeToString(priv.Bytes())
 	}
 	return true, nil

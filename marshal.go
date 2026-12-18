@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"math"
 	"math/big"
@@ -34,6 +35,8 @@ type OtherPrime struct {
 // https://www.rfc-editor.org/rfc/rfc9964
 //
 // You can find the full list at https://www.iana.org/assignments/jose/jose.xhtml under "JSON Web Key Parameters".
+//
+// Use JWK.MarshalPublic or JWK.MarshalPrivate to get one from a JWK.
 type JWKMarshal struct {
 	KTY     Kty          `json:"kty,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.1
 	USE     Use          `json:"use,omitempty"`      // https://www.rfc-editor.org/rfc/rfc7517#section-4.2
@@ -59,11 +62,77 @@ type JWKMarshal struct {
 	K       string       `json:"k,omitempty"`        // https://www.rfc-editor.org/rfc/rfc7518#section-6.4.1
 	PUB     string       `json:"pub,omitempty"`      // https://www.rfc-editor.org/rfc/rfc9964#section-3
 	PRIV    string       `json:"priv,omitempty"`     // https://www.rfc-editor.org/rfc/rfc9964#section-3
+
+	// err is why JWKSMarshal.UnmarshalJSON could not decode the JWK.
+	err error
+}
+
+// UnmarshalJSON matches member names exactly, as RFC 8259 Section 8.3 compares them, so a "KID" member is not read as
+// "kid" but ignored with the other unknown members, as RFC 7517 Section 4 requires. Of a repeated member, the last is
+// used.
+func (j *JWKMarshal) UnmarshalJSON(b []byte) error {
+	type jwkMarshal JWKMarshal
+	return unmarshalExact(b, (*jwkMarshal)(j))
+}
+
+func (j JWKMarshal) clone() JWKMarshal {
+	j.KEYOPS = slices.Clone(j.KEYOPS)
+	j.X5C = slices.Clone(j.X5C)
+	j.OTH = slices.Clone(j.OTH)
+	return j
+}
+
+// hasPrivate reports whether any private member is set. RFC 7518 Section 6.3.2 requires "d" of every RSA private key.
+func (j JWKMarshal) hasPrivate() bool {
+	return j.D != "" || j.K != "" || j.PRIV != ""
+}
+
+// public returns the members that are not private.
+func (j JWKMarshal) public() JWKMarshal {
+	j.D, j.P, j.Q, j.DP, j.DQ, j.QI = "", "", "", "", "", ""
+	j.OTH = nil
+	j.K = ""
+	j.PRIV = ""
+	return j
 }
 
 // JWKSMarshal is used to marshal or unmarshal a JSON Web Key Set.
 type JWKSMarshal struct {
+	// Keys is nil after unmarshaling JSON without the "keys" array RFC 7517 Section 5 requires.
 	Keys []JWKMarshal `json:"keys"`
+}
+
+// UnmarshalJSON decodes each JWK by itself, so one that cannot be decoded does not fail the JWK Set. RFC 7517 Section 5
+// says to ignore JWKs of an unknown key type, and Section 4 lets one reuse a member name for another type of value. Such
+// a JWK stays in Keys with only its "kty" and "kid", and JWKSlice, ToSet, and NewJWKFromMarshal return its error.
+func (j *JWKSMarshal) UnmarshalJSON(b []byte) error {
+	var set struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	err := unmarshalExact(b, &set)
+	if err != nil {
+		return err
+	}
+	j.Keys = nil
+	if set.Keys == nil {
+		return nil
+	}
+	j.Keys = make([]JWKMarshal, len(set.Keys))
+	for i, raw := range set.Keys {
+		var m JWKMarshal
+		err = json.Unmarshal(raw, &m)
+		if err != nil {
+			m = JWKMarshal{KTY: m.KTY, KID: m.KID, err: err}
+		}
+		j.Keys[i] = m
+	}
+	return nil
+}
+
+// unmarshalExact is json.Unmarshal, except that member names match exactly and a repeated member replaces the one before
+// it instead of merging with it.
+func unmarshalExact(b []byte, v any) error {
+	return jsonv2.Unmarshal(b, v, json.DefaultOptionsV1(), jsonv2.MatchCaseInsensitiveNames(false), json.MergeWithLegacySemantics(false))
 }
 
 // JWKSlice converts the JWKSMarshal to a []JWK, validating each key with the given options.
@@ -104,7 +173,9 @@ func (j JWKSMarshal) MarshalJSON() ([]byte, error) {
 	return json.Marshal(jwksMarshal(j))
 }
 
-func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
+// keyMarshal returns the JWK members of a key, with its private key material when private is true. A symmetric key is all
+// private, so it is an error without.
+func keyMarshal(key any, options JWKOptions, private bool) (JWKMarshal, error) {
 	m := JWKMarshal{}
 	m.ALG = options.Metadata.ALG
 	switch key := key.(type) {
@@ -121,7 +192,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		if err != nil {
 			return JWKMarshal{}, err
 		}
-		if options.Marshal.Private {
+		if private {
 			// Fixed length for every curve, so it matches the EC "d" encoding for P-256, P-384, and P-521.
 			m.D = base64.RawURLEncoding.EncodeToString(key.Bytes())
 		}
@@ -134,7 +205,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		if err != nil {
 			return JWKMarshal{}, err
 		}
-		if options.Marshal.Private {
+		if private {
 			m.D = base64.RawURLEncoding.EncodeToString(d)
 		}
 	case *ecdsa.PublicKey:
@@ -153,7 +224,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		m.CRV = CrvEd25519
 		m.X = base64.RawURLEncoding.EncodeToString(pub)
 		m.KTY = KtyOKP
-		if options.Marshal.Private {
+		if private {
 			m.D = base64.RawURLEncoding.EncodeToString(key.Seed())
 		}
 	case ed25519.PublicKey:
@@ -172,7 +243,7 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 			return JWKMarshal{}, err
 		}
 		rsaPublicMarshal(&m, &key.PublicKey)
-		if options.Marshal.Private {
+		if private {
 			err = rsaPrivateMarshal(&m, key)
 			if err != nil {
 				return JWKMarshal{}, err
@@ -188,14 +259,17 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		}
 		rsaPublicMarshal(&m, key)
 	case []byte:
-		if options.Marshal.Private {
+		if len(key) == 0 {
+			return JWKMarshal{}, fmt.Errorf("%w: symmetric key (%s) is empty", ErrInvalidKey, KtyOct)
+		}
+		if private {
 			m.KTY = KtyOct
 			m.K = base64.RawURLEncoding.EncodeToString(key)
 		} else {
-			return JWKMarshal{}, fmt.Errorf("%w: incorrect options to marshal symmetric key (oct)", ErrOptions)
+			return JWKMarshal{}, fmt.Errorf("%w: a symmetric key (%s) has no public form", ErrOptions, KtyOct)
 		}
 	default:
-		ok, err := akpMarshal(&m, key, options.Marshal)
+		ok, err := akpMarshal(&m, key, private)
 		if err != nil {
 			return JWKMarshal{}, err
 		}
@@ -216,13 +290,16 @@ func keyMarshal(key any, options JWKOptions) (JWKMarshal, error) {
 		}
 	}
 	m.KID = options.Metadata.KID
-	m.KEYOPS = options.Metadata.KEYOPS
+	m.KEYOPS = slices.Clone(options.Metadata.KEYOPS)
 	m.USE = options.Metadata.USE
 	m.X5U = options.X509.X5U
 	return m, nil
 }
 
 func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions JWKValidateOptions) (JWK, error) {
+	if marshal.err != nil {
+		return JWK{}, fmt.Errorf("%w: %w", ErrKeyUnmarshalParameter, marshal.err)
+	}
 	marshalCopy := JWKMarshal{}
 	var key any
 	switch marshal.KTY {
@@ -402,6 +479,9 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 			if err != nil {
 				return JWK{}, fmt.Errorf(`%w: failed to decode %s key parameter "k": %w`, ErrKeyUnmarshalParameter, KtyOct, err)
 			}
+			if len(k) == 0 {
+				return JWK{}, fmt.Errorf(`%w: %w: %s key parameter "k" is empty`, ErrKeyUnmarshalParameter, ErrInvalidKey, KtyOct)
+			}
 			key = k
 			marshalCopy.K = marshal.K
 		} else {
@@ -448,16 +528,10 @@ func keyUnmarshal(marshal JWKMarshal, options JWKMarshalOptions, validateOptions
 	marshalCopy.USE = marshal.USE
 	opts := JWKOptions{
 		Metadata: metadata,
-		Marshal:  options,
 		Validate: validateOptions,
 		X509:     jwkX509,
 	}
-	j := JWK{
-		key:     key,
-		marshal: marshalCopy,
-		options: opts,
-	}
-	return j, nil
+	return newJWKMembers(key, marshalCopy, opts), nil
 }
 
 // base64urlTrailingPadding removes trailing padding before decoding a string from base64url. Some non-RFC compliant
