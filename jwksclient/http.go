@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -77,6 +78,10 @@ type httpSource struct {
 func HTTP(rawURL string, o HTTPOptions) (Source, error) {
 	u, err := url.ParseRequestURI(rawURL)
 	if err != nil {
+		if strings.Contains(rawURL, "@") {
+			// The parse error quotes the URL, and RFC 3986 Section 3.2.1 says not to show a password it may hold.
+			return nil, fmt.Errorf("%w: invalid JWK Set URL, not shown since it may hold a password", jwkset.ErrOptions)
+		}
 		return nil, fmt.Errorf("%w: invalid JWK Set URL: %w", jwkset.ErrOptions, err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
@@ -127,7 +132,7 @@ func (h *httpSource) Fetch(ctx context.Context) (Fetched, error) {
 		return Fetched{}, fmt.Errorf("%w from %q: got %d, want %d", ErrHTTPStatus, h.url, response.StatusCode, h.expectedStatus)
 	}
 	var body io.Reader = response.Body
-	if h.maxBytes > 0 {
+	if h.maxBytes > 0 && h.maxBytes < math.MaxInt64 {
 		body = io.LimitReader(response.Body, h.maxBytes+1)
 	}
 	raw, err := io.ReadAll(body)

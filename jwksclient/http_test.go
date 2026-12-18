@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -114,6 +115,9 @@ func TestHTTPInvalidOptions(t *testing.T) {
 		"MethodWithSpace":    {url: "https://example.com", options: HTTPOptions{Method: "GET KEYS"}},
 		"MethodWithNewline":  {url: "https://example.com", options: HTTPOptions{Method: "GET\n"}},
 		"URLWithControlChar": {url: "https://example.com/\x7f"},
+		"PasswordBadPath":    {url: "https://user:secret@example.com/\x7f", hidden: "secret"},
+		"PasswordBadPort":    {url: "https://user:secret@example.com:port/", hidden: "secret"},
+		"PasswordBadEscape":  {url: "https://user:secret%zz@example.com/", hidden: "secret"},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -286,6 +290,12 @@ func TestHTTPFetch(t *testing.T) {
 			status:  http.StatusOK,
 			body:    large,
 			options: HTTPOptions{MaxBytes: -1},
+			kids:    []string{"ed-1", "ed-2"},
+		},
+		"LargestMaxBytes": {
+			status:  http.StatusOK,
+			body:    jwksEd25519,
+			options: HTTPOptions{MaxBytes: math.MaxInt64},
 			kids:    []string{"ed-1", "ed-2"},
 		},
 		"InvalidJSON": {

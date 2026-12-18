@@ -38,9 +38,9 @@ type Options struct {
 	// FetchTimeout bounds each fetch. Zero means one minute.
 	FetchTimeout time.Duration
 	// RefreshErrorHandler receives each failed fetch and each fetch's Fetched.Skipped, whose errors wrap
-	// jwkset.ErrSkippedKey. It is called from background goroutines, possibly at once for different sources, and not
-	// after the Client's context ends. It runs after the callers waiting on that fetch are released, so it may call the
-	// Client's methods; a Refresh from it fetches again at once, without backoff. Nil drops the errors.
+	// jwkset.ErrSkippedKey. It is called from background goroutines, possibly several at once, even for one source, and
+	// not after the Client's context ends. It runs after the callers waiting on that fetch are released, so it may call
+	// the Client's methods; a Refresh from it fetches again at once, without backoff. Nil drops the errors.
 	RefreshErrorHandler func(ctx context.Context, err error)
 	// RequireFirstFetch makes New fail when the first fetch of any source fails, returning the failed fetches' errors
 	// joined, rather than passing them to RefreshErrorHandler and retrying them in the background.
