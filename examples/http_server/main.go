@@ -50,7 +50,7 @@ func main() {
 			return
 		}
 
-		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("Content-Type", "application/jwk-set+json")
 		_, _ = writer.Write(response)
 	})
 

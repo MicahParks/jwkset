@@ -61,7 +61,7 @@ http.HandleFunc("/jwks.json", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/jwk-set+json")
 	_, _ = w.Write(response)
 })
 ```
