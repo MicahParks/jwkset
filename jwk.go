@@ -15,18 +15,32 @@ import (
 	"time"
 )
 
-// JWK represents a JSON Web Key.
+// JWK represents a JSON Web Key. Marshaling one with encoding/json gives its public key.
 type JWK struct {
 	key     any
-	marshal JWKMarshal
+	marshal JWKMarshal  // The public members.
+	private *JWKMarshal // Every member, or nil when none is private. A pointer, so fmt does not print its values.
 	options JWKOptions
 }
 
-// JWKMarshalOptions are used to specify options for JSON marshaling a JWK.
+// newJWKMembers returns a JWK whose members are the given ones, private ones included.
+func newJWKMembers(key any, members JWKMarshal, options JWKOptions) JWK {
+	j := JWK{
+		key:     key,
+		marshal: members.public(),
+		options: options,
+	}
+	if members.hasPrivate() {
+		j.private = &members
+	}
+	return j
+}
+
+// JWKMarshalOptions are used to specify options for reading and writing the JSON of a JWK or JWK Set.
 type JWKMarshalOptions struct {
-	// Private is used to indicate that the JWK's private key material should be JSON marshaled and unmarshalled. This
-	// includes symmetric and asymmetric keys. Setting this to true is the only way to marshal and unmarshal symmetric
-	// keys.
+	// Private is used to indicate that private key material should be read or written. When false, a private key is read
+	// or written as its public key, reading a symmetric key is an error, and writing a JWK Set leaves symmetric keys
+	// out.
 	Private bool
 }
 
@@ -57,8 +71,6 @@ type JWKValidateOptions struct {
 	// SkipKeyOps skips the key_ops checks of RFC 7517 Section 4.3: no duplicate values, and consistency with use.
 	// Values the IANA registry does not hold are always accepted.
 	SkipKeyOps bool
-	// SkipMetadata skips checking if the JWKMetadataOptions match the JWKMarshal.
-	SkipMetadata bool
 	// SkipUse skips checking that use is consistent with key_ops, as RFC 7517 Section 4.3 requires. Values the IANA
 	// registry does not hold are always accepted.
 	SkipUse bool
@@ -80,16 +92,16 @@ type JWKMetadataOptions struct {
 	USE Use
 }
 
-// JWKOptions are used to specify options for marshaling a JSON Web Key.
+// JWKOptions are used to specify options for creating a JWK.
 type JWKOptions struct {
-	Marshal  JWKMarshalOptions
 	Metadata JWKMetadataOptions
 	Validate JWKValidateOptions
 	X509     JWKX509Options
 }
 
 // NewJWKFromKey uses the given key and options to create a JWK. It is possible to provide a private key with an X.509
-// certificate, which will be validated to contain the correct public key.
+// certificate, which will be validated to contain the correct public key. The JWK holds the whole key, and only
+// JWK.MarshalPrivate and a Set told to write private keys give its private members.
 func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
 	alg, err := keyALG(key, options.Metadata.ALG)
 	if err != nil {
@@ -98,7 +110,7 @@ func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
 	options.Metadata.ALG = alg
 	options.Metadata.KEYOPS = slices.Clone(options.Metadata.KEYOPS)
 	options.X509.X5C = slices.Clone(options.X509.X5C)
-	marshal, err := keyMarshal(key, options)
+	marshal, err := keyMarshal(key, options, true)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
 	}
@@ -108,11 +120,7 @@ func NewJWKFromKey(key any, options JWKOptions) (JWK, error) {
 			return JWK{}, fmt.Errorf("%w: %w", ErrOptions, err)
 		}
 	}
-	j := JWK{
-		key:     key,
-		marshal: marshal,
-		options: options,
-	}
+	j := newJWKMembers(key, marshal, options)
 	err = j.Validate()
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to validate JSON Web Key: %w", err)
@@ -160,7 +168,7 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 	options.Metadata.ALG = alg
 	options.Metadata.KEYOPS = slices.Clone(options.Metadata.KEYOPS)
 	options.X509.X5C = slices.Clone(options.X509.X5C)
-	marshal, err := keyMarshal(key, options)
+	marshal, err := keyMarshal(key, options, false)
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to marshal JSON Web Key: %w", err)
 	}
@@ -170,11 +178,7 @@ func NewJWKFromX5C(options JWKOptions) (JWK, error) {
 			return JWK{}, fmt.Errorf("%w: %w: %w", ErrX509Mismatch, ErrOptions, err)
 		}
 	}
-	j := JWK{
-		key:     key,
-		marshal: marshal,
-		options: options,
-	}
+	j := newJWKMembers(key, marshal, options)
 	err = j.Validate()
 	if err != nil {
 		return JWK{}, fmt.Errorf("failed to validate JSON Web Key: %w", err)
@@ -187,13 +191,49 @@ func (j JWK) Key() any {
 	return j.key
 }
 
-// Marshal returns the JWK's JSON members. The result is a copy, so changing it does not change the JWK.
-func (j JWK) Marshal() JWKMarshal {
-	m := j.marshal
-	m.KEYOPS = slices.Clone(m.KEYOPS)
-	m.X5C = slices.Clone(m.X5C)
-	m.OTH = slices.Clone(m.OTH)
-	return m
+// MarshalJSON returns the JSON of the JWK's public key, as Set.JSONPublic writes it. A symmetric key has no public form,
+// so it returns an error wrapping ErrOptions. Marshal the result of MarshalPrivate to write private key material.
+func (j JWK) MarshalJSON() ([]byte, error) {
+	m, err := j.write(false)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal public JSON Web Key: %w", err)
+	}
+	return json.Marshal(m)
+}
+
+// MarshalPublic returns the JWK's JSON members without private key material. A symmetric key has no public form, so its
+// "k" is left out and the members that describe it remain. The result is a copy, so changing it does not change the JWK.
+func (j JWK) MarshalPublic() JWKMarshal {
+	return j.marshal.clone()
+}
+
+// MarshalPrivate returns the JWK's JSON members, with the private key material of a private or symmetric key. The result
+// is a copy, so changing it does not change the JWK.
+func (j JWK) MarshalPrivate() JWKMarshal {
+	return j.members().clone()
+}
+
+// members returns every member of the JWK, private ones included.
+func (j JWK) members() JWKMarshal {
+	if j.private != nil {
+		return *j.private
+	}
+	return j.marshal
+}
+
+// write returns the JWK's members written from its key, in the exact forms RFC 7518 Section 6 requires whatever form
+// they were read in.
+func (j JWK) write(private bool) (JWKMarshal, error) {
+	m, err := keyMarshal(j.key, j.options, private)
+	if err != nil {
+		return JWKMarshal{}, err
+	}
+	if len(m.X5C) == 0 {
+		// Nothing to compute the thumbprints from, so they are written as they were read.
+		m.X5T = j.marshal.X5T
+		m.X5TS256 = j.marshal.X5TS256
+	}
+	return m, nil
 }
 
 // X509 returns the X.509 certificate information for the JWK. The slice is a copy, though the certificates it points
@@ -209,36 +249,22 @@ func (j JWK) Validate() error {
 	if j.options.Validate.SkipAll {
 		return nil
 	}
-	if !j.marshal.KTY.IANARegistered() {
-		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
+	given := j.members()
+	if !given.KTY.IANARegistered() {
+		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, given.KTY)
 	}
 
 	if !j.options.Validate.SkipKeyOps {
-		seen := make(map[KeyOp]bool, len(j.marshal.KEYOPS))
-		for _, op := range j.marshal.KEYOPS {
+		seen := make(map[KeyOp]bool, len(given.KEYOPS))
+		for _, op := range given.KEYOPS {
 			if seen[op] {
 				return fmt.Errorf("%w: duplicate key_ops value %q", ErrJWKValidation, op)
 			}
 			seen[op] = true
 			use, ok := keyOpUse[op]
-			if !j.options.Validate.SkipUse && ok && j.marshal.USE.IANARegistered() && use != j.marshal.USE {
-				return fmt.Errorf("%w: key_ops value %q is inconsistent with use %q", ErrJWKValidation, op, j.marshal.USE)
+			if !j.options.Validate.SkipUse && ok && given.USE.IANARegistered() && use != given.USE {
+				return fmt.Errorf("%w: key_ops value %q is inconsistent with use %q", ErrJWKValidation, op, given.USE)
 			}
-		}
-	}
-
-	if !j.options.Validate.SkipMetadata {
-		if j.marshal.ALG != j.options.Metadata.ALG {
-			return fmt.Errorf("%w: ALG in marshal does not match ALG in options", errors.Join(ErrJWKValidation, ErrOptions))
-		}
-		if j.marshal.KID != j.options.Metadata.KID {
-			return fmt.Errorf("%w: KID in marshal does not match KID in options", errors.Join(ErrJWKValidation, ErrOptions))
-		}
-		if !slices.Equal(j.marshal.KEYOPS, j.options.Metadata.KEYOPS) {
-			return fmt.Errorf("%w: KEYOPS in marshal does not match KEYOPS in options", errors.Join(ErrJWKValidation, ErrOptions))
-		}
-		if j.marshal.USE != j.options.Metadata.USE {
-			return fmt.Errorf("%w: USE in marshal does not match USE in options", errors.Join(ErrJWKValidation, ErrOptions))
 		}
 	}
 
@@ -259,96 +285,96 @@ func (j JWK) Validate() error {
 		}
 	}
 
-	marshalled, err := keyMarshal(j.key, j.options)
+	marshalled, err := keyMarshal(j.key, j.options, true)
 	if err != nil {
 		return fmt.Errorf("failed to marshal JSON Web Key: %w", errors.Join(ErrJWKValidation, err))
 	}
 
 	// Remove automatically computed thumbprints if not set in given JWK.
-	if j.marshal.X5T == "" {
+	if given.X5T == "" {
 		marshalled.X5T = ""
 	}
-	if j.marshal.X5TS256 == "" {
+	if given.X5TS256 == "" {
 		marshalled.X5TS256 = ""
 	}
 
-	canComputeThumbprint := len(j.marshal.X5C) > 0
+	canComputeThumbprint := len(given.X5C) > 0
 	if canComputeThumbprint {
-		err = cmpBase64Octet(j.marshal.X5T, marshalled.X5T, j.options.Validate.StrictPadding)
+		err = cmpBase64Octet(given.X5T, marshalled.X5T, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: X5T in marshal does not match X5T in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Octet(j.marshal.X5TS256, marshalled.X5TS256, j.options.Validate.StrictPadding)
+		err = cmpBase64Octet(given.X5TS256, marshalled.X5TS256, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: X5TS256 in marshal does not match X5TS256 in marshalled", errors.Join(ErrJWKValidation, err))
 		}
 	}
-	if j.marshal.KTY != marshalled.KTY {
+	if given.KTY != marshalled.KTY {
 		return fmt.Errorf("%w: KTY in marshal does not match KTY in marshalled", ErrJWKValidation)
 	}
-	if j.marshal.CRV != marshalled.CRV {
+	if given.CRV != marshalled.CRV {
 		return fmt.Errorf("%w: CRV in marshal does not match CRV in marshalled", ErrJWKValidation)
 	}
-	switch j.marshal.KTY {
+	switch given.KTY {
 	case KtyEC:
-		err = cmpBase64Int(j.marshal.X, marshalled.X, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.X, marshalled.X, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: X in marshal does not match X in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.Y, marshalled.Y, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.Y, marshalled.Y, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: Y in marshal does not match Y in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.D, marshalled.D, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.D, marshalled.D, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: D in marshal does not match D in marshalled", errors.Join(ErrJWKValidation, err))
 		}
 	case KtyOKP:
-		err = cmpBase64Octet(j.marshal.X, marshalled.X, j.options.Validate.StrictPadding)
+		err = cmpBase64Octet(given.X, marshalled.X, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: X in marshal does not match X in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Octet(j.marshal.D, marshalled.D, j.options.Validate.StrictPadding)
+		err = cmpBase64Octet(given.D, marshalled.D, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: D in marshal does not match D in marshalled", errors.Join(ErrJWKValidation, err))
 		}
 	case KtyRSA:
-		err = cmpBase64Int(j.marshal.D, marshalled.D, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.D, marshalled.D, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: D in marshal does not match D in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.N, marshalled.N, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.N, marshalled.N, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: N in marshal does not match N in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.E, marshalled.E, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.E, marshalled.E, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: E in marshal does not match E in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.P, marshalled.P, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.P, marshalled.P, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: P in marshal does not match P in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.Q, marshalled.Q, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.Q, marshalled.Q, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: Q in marshal does not match Q in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.DP, marshalled.DP, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.DP, marshalled.DP, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: DP in marshal does not match DP in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.DQ, marshalled.DQ, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.DQ, marshalled.DQ, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: DQ in marshal does not match DQ in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Int(j.marshal.QI, marshalled.QI, j.options.Validate.StrictPadding)
+		err = cmpBase64Int(given.QI, marshalled.QI, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: QI in marshal does not match QI in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		if len(j.marshal.OTH) != len(marshalled.OTH) {
+		if len(given.OTH) != len(marshalled.OTH) {
 			return fmt.Errorf("%w: OTH in marshal does not match OTH in marshalled", ErrJWKValidation)
 		}
-		for i, o := range j.marshal.OTH {
+		for i, o := range given.OTH {
 			err = cmpBase64Int(o.R, marshalled.OTH[i].R, j.options.Validate.StrictPadding)
 			if err != nil {
 				return fmt.Errorf("%w: OTH index %d in marshal does not match OTH in marshalled", errors.Join(ErrJWKValidation, err), i)
@@ -363,31 +389,28 @@ func (j JWK) Validate() error {
 			}
 		}
 	case KtyOct:
-		err = cmpBase64Octet(j.marshal.K, marshalled.K, j.options.Validate.StrictPadding)
+		err = cmpBase64Octet(given.K, marshalled.K, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: K in marshal does not match K in marshalled", errors.Join(ErrJWKValidation, err))
 		}
 	case KtyAKP:
-		if j.marshal.ALG != marshalled.ALG {
+		if given.ALG != marshalled.ALG {
 			return fmt.Errorf("%w: ALG in marshal does not match ALG in marshalled", ErrJWKValidation)
 		}
-		err = cmpBase64Octet(j.marshal.PUB, marshalled.PUB, j.options.Validate.StrictPadding)
+		err = cmpBase64Octet(given.PUB, marshalled.PUB, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: PUB in marshal does not match PUB in marshalled", errors.Join(ErrJWKValidation, err))
 		}
-		err = cmpBase64Octet(j.marshal.PRIV, marshalled.PRIV, j.options.Validate.StrictPadding)
+		err = cmpBase64Octet(given.PRIV, marshalled.PRIV, j.options.Validate.StrictPadding)
 		if err != nil {
 			return fmt.Errorf("%w: PRIV in marshal does not match PRIV in marshalled", errors.Join(ErrJWKValidation, err))
 		}
 	default:
-		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, j.marshal.KTY)
+		return fmt.Errorf("%w: invalid or unsupported key type %q", ErrJWKValidation, given.KTY)
 	}
 
-	if j.marshal.X5U != "" || j.options.X509.X5U != "" {
-		if j.marshal.X5U != j.options.X509.X5U {
-			return fmt.Errorf("%w: X5U in marshal does not match X5U in options", errors.Join(ErrJWKValidation, ErrOptions))
-		}
-		u, err := url.ParseRequestURI(j.marshal.X5U)
+	if given.X5U != "" {
+		u, err := url.ParseRequestURI(given.X5U)
 		if err != nil {
 			return fmt.Errorf("failed to parse X5U URI: %w", errors.Join(ErrJWKValidation, ErrOptions, err))
 		}
@@ -407,7 +430,7 @@ func (j JWK) Thumbprint(h crypto.Hash) (string, error) {
 		return "", fmt.Errorf("%w: hash function %s is unavailable", ErrOptions, h)
 	}
 	_, oct := j.key.([]byte)
-	m, err := keyMarshal(j.key, JWKOptions{Marshal: JWKMarshalOptions{Private: oct}})
+	m, err := keyMarshal(j.key, JWKOptions{}, oct)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal JSON Web Key for thumbprint: %w", err)
 	}

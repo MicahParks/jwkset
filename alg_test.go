@@ -178,7 +178,6 @@ func TestAlgFits(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			options := JWKOptions{
-				Marshal:  JWKMarshalOptions{Private: true},
 				Metadata: JWKMetadataOptions{ALG: tc.alg, KID: name},
 			}
 
@@ -197,8 +196,8 @@ func TestAlgFits(t *testing.T) {
 				if err != nil {
 					t.Fatalf("SkipAll should skip the alg check when building a JWK. %s", err)
 				}
-				if built.Marshal().ALG != tc.alg {
-					t.Fatalf("Expected alg %q, got %q.", tc.alg, built.Marshal().ALG)
+				if built.MarshalPublic().ALG != tc.alg {
+					t.Fatalf("Expected alg %q, got %q.", tc.alg, built.MarshalPublic().ALG)
 				}
 			} else if err != nil {
 				t.Fatalf("Failed to build a JWK. %s", err)
@@ -206,7 +205,7 @@ func TestAlgFits(t *testing.T) {
 
 			// Reading the JWK checks the alg against the key too, so a JWK Set skips the key.
 			if tc.fits {
-				_, err = NewJWKFromMarshal(jwk.Marshal(), JWKMarshalOptions{Private: true}, JWKValidateOptions{})
+				_, err = NewJWKFromMarshal(jwk.MarshalPrivate(), JWKMarshalOptions{Private: true}, JWKValidateOptions{})
 				if err != nil {
 					t.Fatalf("Failed to read a JWK. %s", err)
 				}
@@ -217,7 +216,7 @@ func TestAlgFits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to build a JWK without the alg. %s", err)
 			}
-			marshal := jwk.Marshal()
+			marshal := jwk.MarshalPrivate()
 			marshal.ALG = tc.alg
 			_, err = NewJWKFromMarshal(marshal, JWKMarshalOptions{Private: true}, JWKValidateOptions{})
 			if !errors.Is(err, ErrUnsupportedKey) || !errors.Is(err, ErrKeyUnmarshalParameter) {
@@ -227,8 +226,8 @@ func TestAlgFits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("SkipAll should skip the alg check when reading a JWK. %s", err)
 			}
-			if read.Marshal().ALG != tc.alg {
-				t.Fatalf("Expected alg %q, got %q.", tc.alg, read.Marshal().ALG)
+			if read.MarshalPublic().ALG != tc.alg {
+				t.Fatalf("Expected alg %q, got %q.", tc.alg, read.MarshalPublic().ALG)
 			}
 			loaded, err := JWKSMarshal{Keys: []JWKMarshal{marshal}}.JWKSlice(JWKMarshalOptions{Private: true}, JWKValidateOptions{})
 			if len(loaded) != 0 {
@@ -281,16 +280,16 @@ func TestAlgFitsX5C(t *testing.T) {
 				if err != nil {
 					t.Fatalf("SkipAll should skip the alg check when building a JWK from a certificate. %s", err)
 				}
-				if jwk.Marshal().ALG != tc.alg {
-					t.Fatalf("Expected alg %q, got %q.", tc.alg, jwk.Marshal().ALG)
+				if jwk.MarshalPublic().ALG != tc.alg {
+					t.Fatalf("Expected alg %q, got %q.", tc.alg, jwk.MarshalPublic().ALG)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("Failed to build a JWK from a certificate. %s", err)
 			}
-			if jwk.Marshal().ALG != tc.want {
-				t.Fatalf("Expected alg %q, got %q.", tc.want, jwk.Marshal().ALG)
+			if jwk.MarshalPublic().ALG != tc.want {
+				t.Fatalf("Expected alg %q, got %q.", tc.want, jwk.MarshalPublic().ALG)
 			}
 		})
 	}
@@ -314,14 +313,14 @@ func TestX5CWithoutAlg(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to build a JWK from a certificate. %s", err)
 			}
-			marshal := jwk.Marshal()
+			marshal := jwk.MarshalPublic()
 			marshal.ALG = ""
 			read, err := NewJWKFromMarshal(marshal, JWKMarshalOptions{}, JWKValidateOptions{})
 			if err != nil {
 				t.Fatalf("A JWK with a certificate and no alg should load. %s", err)
 			}
-			if read.Marshal().ALG != "" {
-				t.Fatalf("Reading should not add an alg, got %q.", read.Marshal().ALG)
+			if read.MarshalPublic().ALG != "" {
+				t.Fatalf("Reading should not add an alg, got %q.", read.MarshalPublic().ALG)
 			}
 			written, err := NewSet(read).MarshalWithOptions(JWKMarshalOptions{})
 			if err != nil {
@@ -344,7 +343,7 @@ func TestReadKeepsAlg(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to build a JWK. %s", err)
 			}
-			marshal := jwk.Marshal()
+			marshal := jwk.MarshalPublic()
 			marshal.ALG = alg
 			read, err := NewJWKFromMarshal(marshal, JWKMarshalOptions{}, JWKValidateOptions{})
 			if err != nil {
@@ -383,11 +382,9 @@ func TestMarshalECDSAUnsupportedCurve(t *testing.T) {
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			for _, private := range []bool{false, true} {
-				_, err := NewJWKFromKey(tc.key, JWKOptions{Marshal: JWKMarshalOptions{Private: private}})
-				if !errors.Is(err, ErrUnsupportedKey) {
-					t.Fatalf("Should get ErrUnsupportedKey with Private %t. %v", private, err)
-				}
+			_, err := NewJWKFromKey(tc.key, JWKOptions{})
+			if !errors.Is(err, ErrUnsupportedKey) {
+				t.Fatalf("Should get ErrUnsupportedKey. %v", err)
 			}
 		})
 	}

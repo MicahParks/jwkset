@@ -56,7 +56,7 @@ func main() {
 		allPEMB = rest
 		switch block.Type {
 		case "CERTIFICATE":
-			cert, err := jwkset.LoadCertificate(block.Bytes)
+			cert, err := jwkset.LoadCertificateDER(block.Bytes)
 			if err != nil {
 				l.Error("Failed to load certificates.",
 					logErr, err,
@@ -89,11 +89,7 @@ func main() {
 				os.Exit(1)
 			}
 			metadata.KID = kidPrefix + strconv.Itoa(i)
-			marshalOptions := jwkset.JWKMarshalOptions{
-				Private: true,
-			}
 			options := jwkset.JWKOptions{
-				Marshal:  marshalOptions,
 				Metadata: metadata,
 			}
 			jwk, err := jwkset.NewJWKFromKey(key, options)

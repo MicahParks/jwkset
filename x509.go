@@ -12,12 +12,12 @@ import (
 	"fmt"
 )
 
-// LoadCertificate parses one DER-encoded X.509 certificate, such as a PEM block's Bytes, and checks that its public key
-// is a type this package supports.
-func LoadCertificate(der []byte) (*x509.Certificate, error) {
+// LoadCertificateDER loads one DER-encoded X.509 certificate, such as a decoded "x5c" element or a PEM block's Bytes. Its
+// public key must be a type this package supports.
+func LoadCertificateDER(der []byte) (*x509.Certificate, error) {
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse certificates: %w", err)
+		return nil, fmt.Errorf("failed to parse certificate: %w", err)
 	}
 	_, err = x509PublicKey(cert)
 	if err != nil {
@@ -26,9 +26,10 @@ func LoadCertificate(der []byte) (*x509.Certificate, error) {
 	return cert, nil
 }
 
-// LoadCertificates loads X509 certificates from raw PEM data. It can be useful in loading X5U remote resources.
+// LoadCertificates loads every PEM-encoded X.509 certificate in rawPEM, the form RFC 7517 Section 4.6 requires of an
+// "x5u" resource. Finding none is an error. Use LoadCertificateDER for a DER-encoded certificate.
 func LoadCertificates(rawPEM []byte) ([]*x509.Certificate, error) {
-	b := make([]byte, 0)
+	var b []byte
 	for {
 		block, rest := pem.Decode(rawPEM)
 		if block == nil {
@@ -38,6 +39,9 @@ func LoadCertificates(rawPEM []byte) ([]*x509.Certificate, error) {
 		if block.Type == "CERTIFICATE" {
 			b = append(b, block.Bytes...)
 		}
+	}
+	if len(b) == 0 {
+		return nil, errors.New("no PEM-encoded certificate found")
 	}
 	certs, err := x509.ParseCertificates(b)
 	if err != nil {

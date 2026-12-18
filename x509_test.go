@@ -62,7 +62,7 @@ func TestNewJWKFromX5C(t *testing.T) {
 	}
 }
 
-func TestLoadCertificate(t *testing.T) {
+func TestLoadCertificateDER(t *testing.T) {
 	testCases := map[string]struct {
 		rawPEM  string
 		keyType any
@@ -83,7 +83,7 @@ func TestLoadCertificate(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			b := loadPEM(t, tc.rawPEM)
-			cert, err := LoadCertificate(b.Bytes)
+			cert, err := LoadCertificateDER(b.Bytes)
 			if err != nil {
 				t.Fatal("Failed to load certificate:", err)
 			}
@@ -521,7 +521,7 @@ dScNUoz3aCEmxpOgPWFEYPtdN7QVg75CQ68PYjueNyyJR4nfovuIcGOmENV+FuDz
 )
 
 func TestLoadCertificateInvalid(t *testing.T) {
-	_, err := LoadCertificate([]byte("not DER"))
+	_, err := LoadCertificateDER([]byte("not DER"))
 	if err == nil {
 		t.Fatal("Should fail to load bytes that are not a certificate.")
 	}
@@ -529,8 +529,15 @@ func TestLoadCertificateInvalid(t *testing.T) {
 	if err == nil {
 		t.Fatal("Should fail to load a PEM block that is not a certificate.")
 	}
-	certs, err := LoadCertificates(nil)
-	if err != nil || len(certs) != 0 {
-		t.Fatalf("No PEM should load no certificates. %v", err)
+	for name, raw := range map[string]string{
+		"Empty":  "",
+		"NotPEM": "not PEM",
+		"DER":    string(loadPEM(t, rsa4096Cert).Bytes),
+		"Key":    rsa4096Pub,
+	} {
+		_, err = LoadCertificates([]byte(raw))
+		if err == nil {
+			t.Fatalf("%s: Should fail when there is no PEM-encoded certificate.", name)
+		}
 	}
 }
